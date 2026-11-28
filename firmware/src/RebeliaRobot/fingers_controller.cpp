@@ -971,13 +971,15 @@ void FingersController::writeTorqueLimits(u8 IDN, u8 IDs[], const u16 torque[]) 
   st.syncWrite(IDs, IDN, SMS_STS_TORQUE_LIMIT_L, bytes, 2);
 }
 
-// Back to the working torque before a movement (only the listed servos that are holding).
+// Back to the working torque before a movement: always written for every listed servo
+// (test 28/11: a servo left at HOLD_LOAD opened very slowly), not only when it is known
+// to be holding.
 void FingersController::restoreWorkTorque(u8 IDN, u8 IDs[]) {
   u8 ids[SERVOS_SIZE];
   u16 torque[SERVOS_SIZE];
   u8 n = 0;
   for (u8 i = 0; i < IDN && n < SERVOS_SIZE; i++) {
-    if (IDs[i] < 1 || IDs[i] > SERVOS_SIZE || !holdActive[IDs[i] - 1]) continue;
+    if (IDs[i] < 1 || IDs[i] > SERVOS_SIZE || work_torque[IDs[i]] == 0) continue;
     ids[n] = IDs[i];
     torque[n] = work_torque[IDs[i]];
     holdActive[IDs[i] - 1] = false;
@@ -1004,8 +1006,10 @@ void FingersController::applyHoldTorque(u8 IDN, u8 IDs[]) {
 }
 
 // Called from the main loop: every 50 ms, each servo moved by move() is checked on its own.
-// It has finished when it no longer reports "moving", or is within 8 steps of its goal, or
-// its position changed by at most 2 steps over 3 checks (150 ms, pushing on an object).
+// It has finished when it is within 8 steps of its goal, or its position changed by at most
+// 2 steps over 2 checks while it reports "not moving", or over 4 checks (200 ms) in any case
+// (pushing on an object). The "moving" flag alone is not enough: test 28/11, index and
+// middle got the hold torque at the start of the opening and opened very slowly.
 // Then: with stopOnLoadHit its goal becomes the reached position; it drops to HOLD_LOAD.
 void FingersController::holdUpdate() {
   if ((long)(millis() - hold_next_check) < 0) return;
@@ -1022,7 +1026,7 @@ void FingersController::holdUpdate() {
       holdStable[k] = 0;
     }
     holdLastPos[k] = pos;
-    bool done = moving == 0 || abs(pos - cmdGoal[k]) <= 8 || holdStable[k] >= 3;
+    bool done = abs(pos - cmdGoal[k]) <= 8 || (moving == 0 && holdStable[k] >= 2) || holdStable[k] >= 4;
     if (!done) continue;
     if (stop_on_load_hit) st.WritePosEx(id, pos, 2000, 200);  // stay here if the object is removed
     u8 ids[1] = { id };
