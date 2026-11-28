@@ -403,7 +403,9 @@ private:
   bool hold_log = false;
   /// Before a move: torque off/on of the holding servos whose new goal reverses their last push (resets the wound-up controller).
   void resetIfReversing(u8 IDN, u8 IDs[], s16 Pos[]);
-  int8_t pushDir[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };  // direction of the last move per servo (+1, -1, 0)
+  int8_t pushDir[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
+  s16 moveStartPos[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };          // position when the last move started
+  unsigned long moveStartMs[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };  // direction of the last move per servo (+1, -1, 0)
   /// Reads a 2-byte register back and writes it again to that servo if it differs (max 3 times).
   void verifyWord(u8 id, u8 addr, u16 value);
   /// Goal positions by sync write, each one read back and written again if lost.
