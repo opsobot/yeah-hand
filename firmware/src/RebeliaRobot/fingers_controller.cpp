@@ -767,6 +767,7 @@ void FingersController::move(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[])
     SerialBT->println();
   }
   if (n == 0) return;
+  resetIfReversing(n, ids, pos);
   restoreWorkTorque(n, ids);
   writeGoals(n, ids, pos, spd, acc);
   unsigned long t = millis();
@@ -782,6 +783,7 @@ void FingersController::move(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[])
 
 void FingersController::moveUntilLoadLimitHit(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[]) {
 
+  resetIfReversing(IDN, IDs, Pos);
   restoreWorkTorque(IDN, IDs);
   writeGoals(IDN, IDs, Pos, Speed, Acc);
   for (u8 i = 0; i < IDN; i++)
@@ -978,6 +980,28 @@ void FingersController::writeTorqueLimits(u8 IDN, u8 IDs[], const u16 torque[]) 
   }
   st.syncWrite(IDs, IDN, SMS_STS_TORQUE_LIMIT_L, bytes, 2);
   for (int i = 0; i < IDN; i++) verifyWord(IDs[i], SMS_STS_TORQUE_LIMIT_L, torque[i]);
+}
+
+// A servo that held an object kept pushing towards a goal it could not reach: its internal
+// controller is wound up in that direction. Given a goal in the opposite direction it went on
+// pushing the old way for up to about a second (test 28/11: opening after a grasp, fingers
+// stayed closed or opened very slowly). Switching its torque off and on resets the
+// controller; done only when the new goal reverses the direction of the last push.
+void FingersController::resetIfReversing(u8 IDN, u8 IDs[], s16 Pos[]) {
+  s16 cur[SERVOS_SIZE];
+  readPositions(IDN, IDs, cur);
+  for (u8 i = 0; i < IDN && i < SERVOS_SIZE; i++) {
+    if (IDs[i] < 1 || IDs[i] > SERVOS_SIZE) continue;
+    int k = IDs[i] - 1;
+    int d = Pos[i] - cur[i];
+    int dir = abs(d) <= 8 ? 0 : (d > 0 ? 1 : -1);
+    if (holdActive[k] && pushDir[k] != 0 && dir != 0 && dir != pushDir[k]) {
+      st.EnableTorque(IDs[i], 0);
+      st.EnableTorque(IDs[i], 1);
+      if (hold_log) SerialBT->printf("HOLDLOG %lu reset id %d (reversing, pos %d)\n", millis(), IDs[i], cur[i]);
+    }
+    pushDir[k] = dir;
+  }
 }
 
 // A sync write has no reply, so a lost packet goes unnoticed (test 28/11: the middle finger
