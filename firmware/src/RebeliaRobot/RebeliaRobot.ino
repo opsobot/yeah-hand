@@ -22,7 +22,7 @@ Command channels: Bluetooth Classic SPP and USB serial (115200), one command per
   Each channel has its own session: until "AUTH <password>" succeeds no other command is accepted.
   After power-on the hand does not move until it receives CALIBRATE (no automatic restart).
   Normal commands:   CALIBRATE | TELEMETRY ON|OFF | POWER | BAR | MONKEY | PINCH1 | PINCH2 | <0..100> | ROS a b c d e
-                     FI|FM|FR|FT|RT <0..100> | INFO <1..5> | POS | STOPONLOAD [ON|OFF] | CONTROL
+                     FI|FM|FR|FT|RT <0..100> | INFO <1..5> | POS | STOPONHIT [ON|OFF] | CONTROL
                      LOGOUT | SETPASS <old> <new> | PAIRING | UNPAIR ALL | SERVICE ON | HELP
   Service commands (only after SERVICE ON):
                      INSTALL | TEST | CALIBRATE | SETCENTER <1..5> | SETPINCH <-40..40>
@@ -601,7 +601,7 @@ String loadPowerPreset() {
   return name;
 }
 
-/// STOPONLOAD setting stored in NVS "yhcfg" (default OFF).
+/// STOPONHIT setting stored in NVS "yhcfg" (default OFF).
 bool loadStopOnLoadHit() {
   Preferences cfg;
   cfg.begin("yhcfg", true);
@@ -610,7 +610,7 @@ bool loadStopOnLoadHit() {
   return on;
 }
 
-/// Stores the STOPONLOAD setting in NVS (kept after a restart).
+/// Stores the STOPONHIT setting in NVS (kept after a restart).
 void saveStopOnLoadHit(bool on) {
   Preferences cfg;
   cfg.begin("yhcfg", false);
@@ -873,15 +873,15 @@ void processStringCmd(const String &cmd, HandSecurity::Session &session) {
     return;
   }
   // Holding phase behaviour of grasps and ROS (stored, kept after a restart)
-  if (cmd == "STOPONLOAD ON" || cmd == "STOPONLOAD OFF") {
-    bool on = cmd == "STOPONLOAD ON";
+  if (cmd == "STOPONHIT ON" || cmd == "STOPONHIT OFF") {
+    bool on = cmd == "STOPONHIT ON";
     fc.setStopOnLoadHit(on);
     saveStopOnLoadHit(on);
-    reply(on ? "OK STOPONLOAD ON: on contact the fingers stay where they stopped" : "OK STOPONLOAD OFF: on contact the fingers keep pushing with the hold torque");
+    reply(on ? "OK STOPONHIT ON: on contact the fingers stay where they stopped" : "OK STOPONHIT OFF: on contact the fingers keep pushing with the hold torque");
     return;
   }
-  if (cmd == "STOPONLOAD") {
-    reply(fc.stopOnLoadHit() ? "STOPONLOAD ON" : "STOPONLOAD OFF");
+  if (cmd == "STOPONHIT") {
+    reply(fc.stopOnLoadHit() ? "STOPONHIT ON" : "STOPONHIT OFF");
     return;
   }
   if (cmd == "CONTROL") {
@@ -890,7 +890,7 @@ void processStringCmd(const String &cmd, HandSecurity::Session &session) {
     return;
   }
   if (cmd == "HELP") {
-    reply("Commands: CALIBRATE, TELEMETRY ON|OFF, POWER|BAR|MONKEY|PINCH1|PINCH2, 0..100, ROS a b c d e, FI|FM|FR|FT|RT n, INFO id, POS, STOPONLOAD [ON|OFF], CONTROL,");
+    reply("Commands: CALIBRATE, TELEMETRY ON|OFF, POWER|BAR|MONKEY|PINCH1|PINCH2, 0..100, ROS a b c d e, FI|FM|FR|FT|RT n, INFO id, POS, STOPONHIT [ON|OFF], CONTROL,");
     reply("LOGOUT, SETPASS old new, PAIRING, UNPAIR ALL, SERVICE ON");
     return;
   }

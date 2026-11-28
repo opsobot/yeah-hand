@@ -86,7 +86,7 @@ once, only the last is executed.
 | | FingersController::moveUntilLoadLimitHit() | FingersController::move() |
 |---|---|---|
 | Blocking | yes (until stopped, max 6 s) | no |
-| At the end | goal = present position, hold torque at once | per servo: holdUpdate() applies the hold torque as soon as that servo has finished; with `STOPONLOAD ON` its goal also becomes the reached position |
+| At the end | goal = present position, hold torque at once | per servo: holdUpdate() applies the hold torque as soon as that servo has finished; with `STOPONHIT ON` its goal also becomes the reached position |
 | Used by | FI..RT, MOVE, CALIBRATE, INSTALL, prepareGrasp(), CYCLE on one servo | ROS, grasp() (closure 0..100 of a grasp), KTEST |
 | Repeated identical command | executed again | ignored for the servos whose goal did not change (ROS streamed at a fixed rate does not keep the working torque on) |
 
@@ -138,7 +138,7 @@ Directions and positions differ for left and right hands (`LS_` / `RS_` arrays).
   `HOLD_LOAD` (80) to limit heat, independently of the other fingers; restoreWorkTorque()
   puts the working torque back before its next movement. `HOLD <n>` changes it until restart
   (tests).
-- **`STOPONLOAD ON|OFF`** (stored in NVS, default OFF): OFF = in the holding phase the
+- **`STOPONHIT ON|OFF`** (stored in NVS, default OFF): OFF = in the holding phase the
   finger keeps pushing towards the commanded goal with HOLD_LOAD, so it closes further if the
   object is removed or yields. ON = its goal becomes the reached position, so it stays still.
 
@@ -186,7 +186,7 @@ Directions and positions differ for left and right hands (`LS_` / `RS_` arrays).
 | `SERVICE OFF` | — | back to Control |
 
 Normal commands: `CALIBRATE`, `TELEMETRY ON|OFF`, `POWER|BAR|MONKEY|PINCH1|PINCH2`, `0..100`,
-`ROS a b c d e`, `FI|FM|FR|FT|RT <0..100>`, `INFO <id>`, `POS`, `STOPONLOAD [ON|OFF]`, `CONTROL`, `HELP`, `LOGOUT`,
+`ROS a b c d e`, `FI|FM|FR|FT|RT <0..100>`, `INFO <id>`, `POS`, `STOPONHIT [ON|OFF]`, `CONTROL`, `HELP`, `LOGOUT`,
 `SETPASS <old> <new>`, `PAIRING`, `UNPAIR ALL`, `SERVICE ON`.
 
 ## Data kept in flash (NVS)
@@ -194,7 +194,7 @@ Normal commands: `CALIBRATE`, `TELEMETRY ON|OFF`, `POWER|BAR|MONKEY|PINCH1|PINCH
 | Namespace | Content |
 |---|---|
 | `yhsec` | password, serial, model (L/R) |
-| `yhcfg` | power preset, STOPONLOAD |
+| `yhcfg` | power preset, STOPONHIT |
 | `yhcycle` | last CYCLE log |
 | `yhtlog` | last TLOG record |
 
