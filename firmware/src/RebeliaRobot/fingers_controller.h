@@ -401,8 +401,8 @@ private:
   unsigned long hold_next_check = 0;
   bool stop_on_load_hit = false;
   bool hold_log = false;
-  /// Before a move: torque off/on of the holding servos whose new goal reverses their last push (resets the wound-up controller).
-  void resetIfReversing(u8 IDN, u8 IDs[], s16 Pos[]);
+  /// Before a move: records start position, direction and time of each servo (hold check).
+  void noteMoveStart(u8 IDN, u8 IDs[], s16 Pos[]);
   int8_t pushDir[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
   s16 moveStartPos[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };          // position when the last move started
   unsigned long moveStartMs[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };  // direction of the last move per servo (+1, -1, 0)

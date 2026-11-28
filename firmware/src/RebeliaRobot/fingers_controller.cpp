@@ -767,7 +767,7 @@ void FingersController::move(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[])
     SerialBT->println();
   }
   if (n == 0) return;
-  resetIfReversing(n, ids, pos);
+  noteMoveStart(n, ids, pos);
   restoreWorkTorque(n, ids);
   writeGoals(n, ids, pos, spd, acc);
   unsigned long t = millis();
@@ -783,7 +783,7 @@ void FingersController::move(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[])
 
 void FingersController::moveUntilLoadLimitHit(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[]) {
 
-  resetIfReversing(IDN, IDs, Pos);
+  noteMoveStart(IDN, IDs, Pos);
   restoreWorkTorque(IDN, IDs);
   writeGoals(IDN, IDs, Pos, Speed, Acc);
   for (u8 i = 0; i < IDN; i++)
@@ -982,12 +982,8 @@ void FingersController::writeTorqueLimits(u8 IDN, u8 IDs[], const u16 torque[]) 
   for (int i = 0; i < IDN; i++) verifyWord(IDs[i], SMS_STS_TORQUE_LIMIT_L, torque[i]);
 }
 
-// A servo that held an object kept pushing towards a goal it could not reach: its internal
-// controller is wound up in that direction. Given a goal in the opposite direction it went on
-// pushing the old way for up to about a second (test 28/11: opening after a grasp, fingers
-// stayed closed or opened very slowly). Switching its torque off and on resets the
-// controller; done only when the new goal reverses the direction of the last push.
-void FingersController::resetIfReversing(u8 IDN, u8 IDs[], s16 Pos[]) {
+// Before a move: remembers where each servo starts, the direction and the time (hold check).
+void FingersController::noteMoveStart(u8 IDN, u8 IDs[], s16 Pos[]) {
   s16 cur[SERVOS_SIZE];
   readPositions(IDN, IDs, cur);
   for (u8 i = 0; i < IDN && i < SERVOS_SIZE; i++) {
@@ -995,11 +991,6 @@ void FingersController::resetIfReversing(u8 IDN, u8 IDs[], s16 Pos[]) {
     int k = IDs[i] - 1;
     int d = Pos[i] - cur[i];
     int dir = abs(d) <= 8 ? 0 : (d > 0 ? 1 : -1);
-    if (holdActive[k] && pushDir[k] != 0 && dir != 0 && dir != pushDir[k]) {
-      st.EnableTorque(IDs[i], 0);
-      st.EnableTorque(IDs[i], 1);
-      if (hold_log) SerialBT->printf("HOLDLOG %lu reset id %d (reversing, pos %d)\n", millis(), IDs[i], cur[i]);
-    }
     pushDir[k] = dir;
     moveStartPos[k] = cur[i];
     moveStartMs[k] = millis();
@@ -1090,12 +1081,12 @@ void FingersController::holdUpdate() {
       holdStable[k] = 0;
     }
     holdLastPos[k] = pos;
-    bool still = (moving == 0 && holdStable[k] >= 2) || holdStable[k] >= 4;
-    // Still but further from the goal than at the start: the servo is still pushing the old
-    // way after a reversal (test 28/11, the index followed its internal setpoint back from the
-    // closed goal for ~0.75 s). Not finished: wait, at most 3 s, then hold anyway.
-    bool backwards = abs(cmdGoal[k] - pos) > abs(cmdGoal[k] - moveStartPos[k]) + 20;
-    bool done = abs(pos - cmdGoal[k]) <= 8 || (still && !backwards) || (still && millis() - moveStartMs[k] > 3000);
+    // "moving" is the servo's internal setpoint still travelling towards the goal, not the
+    // finger moving (test 28/11, diag/old-holdlog): on an object the finger stops but the
+    // setpoint goes on to the goal, then moving = 0. After a reversal the setpoint first comes
+    // back from the old goal and pulls the finger the old way (~0.8 s): moving stays 1, so no
+    // hold in that phase. "Position still" must not be used. 5 s cap (thermal safety).
+    bool done = abs(pos - cmdGoal[k]) <= 8 || moving == 0 || millis() - moveStartMs[k] > 5000;
     if (!done) continue;
     u8 ids[1] = { id };
     if (stop_on_load_hit) {  // stay here if the object is removed

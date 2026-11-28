@@ -133,8 +133,9 @@ Directions and positions differ for left and right hands (`LS_` / `RS_` arrays).
 - **Working torque**: setMaxTorque() writes the limit capped by the preset and remembers it
   in `work_torque[]`. Written live, with the torque on (switching the torque off and on would
   move the goal to the present position and the finger would stop pushing).
-- **Holding phase**, per servo: when a servo has finished its movement (not moving, or
-  within 8 steps of its goal, or still for 150 ms while pushing on an object) it drops to
+- **Holding phase**, per servo: when a servo has finished its movement (on its goal, or its
+  internal setpoint has reached the goal: the servo's *moving* flag is 0, which on an object
+  happens when the setpoint, not the finger, arrives) it drops to
   `HOLD_LOAD` (80) to limit heat, independently of the other fingers; restoreWorkTorque()
   puts the working torque back before its next movement. `HOLD <n>` changes it until restart
   (tests).
