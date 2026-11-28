@@ -303,6 +303,7 @@ private:
   u8 fbVolt[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
   u8 fbTemp[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
   s16 fbCurrent[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
+  s16 fbPos[SERVOS_SIZE] = { 2048, 2048, 2048, 2048, 2048 };  // last valid position (readPositions)
 
 public:
   /// Early warning: WARN_TEMP_MARGIN degrees below OVER_TEMP the hand sends "WARN HOT"
