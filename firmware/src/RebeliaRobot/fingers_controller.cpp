@@ -712,7 +712,7 @@ void FingersController::setCurPosAsTarget(u8 IDN, u8 IDs[]) {
     Speed[i] = 2000;
     Acc[i] = 200;
   }
-  st.SyncWritePosEx(IDs, IDN, curPos, Speed, Acc);
+  writeGoals(IDN, IDs, curPos, Speed, Acc);
 }
 
 void FingersController::moveUntilLoadLimitHit(u8 IDN, VectorIdx IDXs[], const u8 Factor[], u16 Speed[], u8 Acc[]) {
@@ -768,7 +768,7 @@ void FingersController::move(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[])
   }
   if (n == 0) return;
   restoreWorkTorque(n, ids);
-  st.SyncWritePosEx(ids, n, pos, spd, acc);
+  writeGoals(n, ids, pos, spd, acc);
   unsigned long t = millis();
   for (u8 i = 0; i < n; i++) {
     int k = ids[i] - 1;
@@ -783,7 +783,7 @@ void FingersController::move(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[])
 void FingersController::moveUntilLoadLimitHit(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[]) {
 
   restoreWorkTorque(IDN, IDs);
-  st.SyncWritePosEx(IDs, IDN, Pos, Speed, Acc);
+  writeGoals(IDN, IDs, Pos, Speed, Acc);
   for (u8 i = 0; i < IDN; i++)
     if (IDs[i] >= 1 && IDs[i] <= SERVOS_SIZE) cmdGoal[IDs[i] - 1] = Pos[i];
   delay(100);
@@ -867,6 +867,7 @@ void FingersController::setMaxTorque(const u8 IDN, u8 IDs[], const u16 MaxTorque
   }
   // ONE SYNC WRITE - minimal delay!
   st.syncWrite(IDs, IDN, SMS_STS_TORQUE_LIMIT_L, bytes, 2);
+  for (int i = 0; i < IDN; i++) verifyWord(IDs[i], SMS_STS_TORQUE_LIMIT_L, (u16)(bytes[i * 2] | (bytes[i * 2 + 1] << 8)));
 }
 
 void FingersController::setRangeByCurrentPos(u8 IDN, VectorIdx IDXs[], u8 rangeIndex) {
@@ -976,6 +977,34 @@ void FingersController::writeTorqueLimits(u8 IDN, u8 IDs[], const u16 torque[]) 
     bytes[i * 2 + 1] = (torque[i] >> 8) & 0xFF;
   }
   st.syncWrite(IDs, IDN, SMS_STS_TORQUE_LIMIT_L, bytes, 2);
+  for (int i = 0; i < IDN; i++) verifyWord(IDs[i], SMS_STS_TORQUE_LIMIT_L, torque[i]);
+}
+
+// A sync write has no reply, so a lost packet goes unnoticed (test 28/11: the middle finger
+// missed the opening goal and kept closing). Read the register back and, if it differs,
+// write it again to that servo alone, at most 3 times.
+void FingersController::verifyWord(u8 id, u8 addr, u16 value) {
+  for (int tries = 0; tries < 3; tries++) {
+    int v = st.readWord(id, addr);
+    if (v == (int)value) return;
+    st.writeWord(id, addr, value);
+    if (hold_log) SerialBT->printf("HOLDLOG %lu rewrite id %d reg %d read %d want %d\n", millis(), id, addr, v, value);
+  }
+}
+
+// Goals by sync write, then each one checked and written again if it was lost.
+void FingersController::writeGoals(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[]) {
+  s16 p[SERVOS_SIZE];
+  for (u8 i = 0; i < IDN && i < SERVOS_SIZE; i++) p[i] = Pos[i];  // SyncWritePosEx changes the array
+  st.SyncWritePosEx(IDs, IDN, Pos, Speed, Acc);
+  for (u8 i = 0; i < IDN && i < SERVOS_SIZE; i++) {
+    for (int tries = 0; tries < 3; tries++) {
+      int v = st.readWord(IDs[i], SMS_STS_GOAL_POSITION_L);
+      if (v == (int)p[i]) break;
+      st.WritePosEx(IDs[i], p[i], Speed[i], Acc[i]);
+      if (hold_log) SerialBT->printf("HOLDLOG %lu rewrite id %d goal read %d want %d\n", millis(), IDs[i], v, p[i]);
+    }
+  }
 }
 
 // Back to the working torque before a movement: always written for every listed servo
@@ -1037,8 +1066,13 @@ void FingersController::holdUpdate() {
     holdLastPos[k] = pos;
     bool done = abs(pos - cmdGoal[k]) <= 8 || (moving == 0 && holdStable[k] >= 2) || holdStable[k] >= 4;
     if (!done) continue;
-    if (stop_on_load_hit) st.WritePosEx(id, pos, 2000, 200);  // stay here if the object is removed
     u8 ids[1] = { id };
+    if (stop_on_load_hit) {  // stay here if the object is removed
+      s16 p1[1] = { (s16)pos };
+      u16 v1[1] = { 2000 };
+      u8 a1[1] = { 200 };
+      writeGoals(1, ids, p1, v1, a1);
+    }
     if (hold_log)
       SerialBT->printf("HOLDLOG %lu hold id %d pos %d goal %d moving %d stable %d\n", millis(), id, pos, cmdGoal[k], moving, holdStable[k]);
     applyHoldTorque(1, ids);

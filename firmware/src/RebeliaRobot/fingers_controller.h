@@ -401,7 +401,11 @@ private:
   unsigned long hold_next_check = 0;
   bool stop_on_load_hit = false;
   bool hold_log = false;
-  /// Raw sync write of torque limit registers, no preset cap, torque stays on.
+  /// Reads a 2-byte register back and writes it again to that servo if it differs (max 3 times).
+  void verifyWord(u8 id, u8 addr, u16 value);
+  /// Goal positions by sync write, each one read back and written again if lost.
+  void writeGoals(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[]);
+  /// Raw sync write of torque limit registers (read back and rewritten if lost), no preset cap, torque stays on.
   void writeTorqueLimits(u8 IDN, u8 IDs[], const u16 torque[]);  // no torque off/on
   /// Before a movement: writes back work_torque to the listed servos that are in the holding phase.
   void restoreWorkTorque(u8 IDN, u8 IDs[]);
