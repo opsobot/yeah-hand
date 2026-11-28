@@ -811,7 +811,7 @@ void processStringCmd(const String &cmd, HandSecurity::Session &session) {
     u8 Factor[IDN] = { (u8)v[0], (u8)v[1], (u8)v[2], (u8)v[3], (u8)v[4] };
     u16 Speed[IDN] = { 3000, 3000, 3000, 3000, 3000 };
     u8 Acc[IDN] = { 250, 250, 250, 250, 250 };
-    fc.moveUntilLoadLimitHit(IDN, IDXs, Factor, Speed, Acc);  // sync
+    fc.move(IDN, IDXs, Factor, Speed, Acc);  // async: holdUpdate() lowers the torque when the fingers stop
     return;
   }
 
