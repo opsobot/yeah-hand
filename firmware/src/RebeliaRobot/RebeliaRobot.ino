@@ -104,6 +104,7 @@ void setup() {
   }
   Serial.printf("Power preset: %s\n", fc.powerPresetName());
   fc.setStopOnLoadHit(loadStopOnLoadHit());
+  markLogsStoppedByReset();
 
   // No movement at power-on (Machinery Directive Annex I 1.2.3 / 1.2.6): the hand
   // stays still until it receives CALIBRATE from an authenticated client.
@@ -599,6 +600,18 @@ String loadPowerPreset() {
   String name = cfg.getString("power", "5A");
   cfg.end();
   return name;
+}
+
+/// At start-up: a TLOG or CYCLE record left "running" was interrupted by a reset or a
+/// power-off (e.g. the USB cable plugged back in): mark it so, the data are kept.
+void markLogsStoppedByReset() {
+  const char *ns[2] = { "yhtlog", "yhcycle" };
+  for (int i = 0; i < 2; i++) {
+    Preferences p;
+    p.begin(ns[i], false);
+    if (p.getString("end", "") == "running") p.putString("end", "stopped by reset or power-off");
+    p.end();
+  }
 }
 
 /// STOPONHIT setting stored in NVS "yhcfg" (default OFF).
