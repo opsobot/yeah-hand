@@ -443,6 +443,10 @@ void runSweep() {
   fc.setHoldLoad(1000);  // no holding phase during the sweep
   fc.setMaxTorque(4, ids, (u16[]){ (u16)lim.MAX_LOAD, (u16)lim.MAX_LOAD, (u16)lim.MAX_LOAD, (u16)lim.TF_MAX_LOAD });
   g_out->println("SWEEP spd acc | id1 delay/dip/open | id2 | id3 | id4   (ms, steps, ms)");
+  Preferences sw;  // results also kept in flash: SWEEP SHOW
+  sw.begin("yhsweep", false);
+  sw.clear();
+  int row = 0;
   bool aborted = false;
   for (unsigned si = 0; si < sizeof(SPEEDS) / sizeof(SPEEDS[0]) && !aborted; si++) {
     for (unsigned ai = 0; ai < sizeof(ACCS) / sizeof(ACCS[0]) && !aborted; ai++) {
@@ -480,12 +484,19 @@ void runSweep() {
         }
         delay(10);
       }
-      g_out->printf("SWEEP %4u %3u | %4d/%3d/%4d | %4d/%3d/%4d | %4d/%3d/%4d | %4d/%3d/%4d\n", SPEEDS[si], ACCS[ai],
-                    delayMs[0], dip[0], openMs[0], delayMs[1], dip[1], openMs[1], delayMs[2], dip[2], openMs[2],
-                    delayMs[3], dip[3], openMs[3]);
+      char line[112];
+      snprintf(line, sizeof(line), "SWEEP %4u %3u | %4d/%3d/%4d | %4d/%3d/%4d | %4d/%3d/%4d | %4d/%3d/%4d", SPEEDS[si],
+               ACCS[ai], delayMs[0], dip[0], openMs[0], delayMs[1], dip[1], openMs[1], delayMs[2], dip[2], openMs[2],
+               delayMs[3], dip[3], openMs[3]);
+      g_out->println(line);
+      char key[8];
+      snprintf(key, sizeof(key), "r%d", row++);
+      sw.putString(key, line);
+      sw.putInt("n", row);
     }
   }
   if (aborted) g_out->println("SWEEP STOPPED: safety fault (see SAFETY message)");
+  sw.end();
   fc.setHoldLoad(savedHold);
   fc.forgetGoals();
   fc.requestHold();
@@ -832,6 +843,17 @@ bool processServiceCommand(const String &cmd) {
     }
   } else if (cmd == "SWEEP") {
     runSweep();
+  } else if (cmd == "SWEEP SHOW") {
+    Preferences sw;
+    sw.begin("yhsweep", true);
+    int n = sw.getInt("n", 0);
+    g_out->println("SWEEP spd acc | id1 delay/dip/open | id2 | id3 | id4   (ms, steps, ms)");
+    for (int i = 0; i < n; i++) {
+      char key[8];
+      snprintf(key, sizeof(key), "r%d", i);
+      g_out->println(sw.getString(key, "-"));
+    }
+    sw.end();
   } else if (cmd == "HOLDLOG ON" || cmd == "HOLDLOG OFF") {
     fc.setHoldLog(cmd == "HOLDLOG ON");
     reply(cmd == "HOLDLOG ON" ? "OK HOLDLOG ON" : "OK HOLDLOG OFF");
