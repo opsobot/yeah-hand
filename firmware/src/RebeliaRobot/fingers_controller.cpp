@@ -761,6 +761,11 @@ void FingersController::move(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[])
     acc[n] = Acc[i];
     n++;
   }
+  if (hold_log) {
+    SerialBT->printf("HOLDLOG %lu move", millis());
+    for (u8 i = 0; i < n; i++) SerialBT->printf(" id %d goal %d", ids[i], pos[i]);
+    SerialBT->println();
+  }
   if (n == 0) return;
   restoreWorkTorque(n, ids);
   st.SyncWritePosEx(ids, n, pos, spd, acc);
@@ -792,6 +797,8 @@ void FingersController::moveUntilLoadLimitHit(u8 IDN, u8 IDs[], s16 Pos[], u16 S
       break;
     }
   }
+  if (hold_log)
+    for (u8 i = 0; i < IDN; i++) SerialBT->printf("HOLDLOG %lu hold id %d (blocking move end)\n", millis(), IDs[i]);
   setCurPosAsTarget(IDN, IDs);
   // The goal is now where the servo stopped: the next move() must always be executed.
   for (u8 i = 0; i < IDN; i++)
@@ -986,6 +993,8 @@ void FingersController::restoreWorkTorque(u8 IDN, u8 IDs[]) {
     n++;
   }
   if (n > 0) writeTorqueLimits(n, ids, torque);
+  if (hold_log)
+    for (u8 i = 0; i < n; i++) SerialBT->printf("HOLDLOG %lu restore id %d torque %d\n", millis(), ids[i], torque[i]);
 }
 
 // Lower the listed servos to HOLD_LOAD (never above their working torque).
@@ -1030,6 +1039,8 @@ void FingersController::holdUpdate() {
     if (!done) continue;
     if (stop_on_load_hit) st.WritePosEx(id, pos, 2000, 200);  // stay here if the object is removed
     u8 ids[1] = { id };
+    if (hold_log)
+      SerialBT->printf("HOLDLOG %lu hold id %d pos %d goal %d moving %d stable %d\n", millis(), id, pos, cmdGoal[k], moving, holdStable[k]);
     applyHoldTorque(1, ids);
   }
 }

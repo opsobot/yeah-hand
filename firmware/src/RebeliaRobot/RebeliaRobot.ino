@@ -747,6 +747,9 @@ bool processServiceCommand(const String &cmd) {
     if (sv) g_out->printf("CYCLE servo %d only\n", sv);
     g_out->printf("OK CYCLE %d s closed + %d s open, %d cycles; any command except INFO/TELEMETRY/SERVICE ON/CYCLE LOG stops it; record kept in flash, read it with CYCLE LOG\n", a, a, b);
     printCycleTemps("CYCLE");
+  } else if (cmd == "HOLDLOG ON" || cmd == "HOLDLOG OFF") {
+    fc.setHoldLog(cmd == "HOLDLOG ON");
+    reply(cmd == "HOLDLOG ON" ? "OK HOLDLOG ON" : "OK HOLDLOG OFF");
   } else if (parseOneArg(cmd, "HOLD ", 0, 1000, a)) {
     // Test only: holding torque until restart (not saved). Never above the preset MAX_LOAD.
     const SafetyLimits &l = fc.safetyLimits();

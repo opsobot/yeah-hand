@@ -342,6 +342,8 @@ public:
   /// position, so it stays still if the object is removed. False (default): it keeps pushing
   /// towards the commanded goal with HOLD_LOAD and closes further if the object is removed.
   void setStopOnLoadHit(bool on) { stop_on_load_hit = on; }
+  /// HOLDLOG ON|OFF (service, until restart): print every move, restore and hold per servo.
+  void setHoldLog(bool on) { hold_log = on; }
   bool stopOnLoadHit() const { return stop_on_load_hit; }
   bool anySafetyTripped() const {
     for (int i = 0; i < SERVOS_SIZE; i++)
@@ -396,6 +398,7 @@ private:
   s16 cmdGoal[SERVOS_SIZE] = { -1, -1, -1, -1, -1 };                      // last commanded goal (not the reached position)
   unsigned long hold_next_check = 0;
   bool stop_on_load_hit = false;
+  bool hold_log = false;
   /// Raw sync write of torque limit registers, no preset cap, torque stays on.
   void writeTorqueLimits(u8 IDN, u8 IDs[], const u16 torque[]);  // no torque off/on
   /// Before a movement: writes back work_torque to the listed servos that are in the holding phase.
