@@ -139,6 +139,16 @@ Directions and positions differ for left and right hands (`LS_` / `RS_` arrays).
   `HOLD_LOAD` (80) to limit heat, independently of the other fingers; restoreWorkTorque()
   puts the working torque back before its next movement. `HOLD <n>` changes it until restart
   (tests).
+- **Carrot** (grasps and ROS): the servo never gets the far goal directly. Its goal is kept
+  at most `LEAD` steps (default 250, ~22 deg) ahead of the finger and moved forward every
+  20 ms. The servo's internal setpoint runs ahead of the finger at the commanded speed and,
+  on an object, would otherwise run on to the far goal: a following opposite command then
+  waited for it to come back (up to ~0.8 s, test 28/11). With the carrot it is at most `LEAD`
+  beyond the finger. `LEAD <steps>` (service, until restart) changes it; 100 makes free
+  closing slow, 0 turns it off.
+- A finger is taken as **blocked on an object** when it is still for ~60 ms after moving at
+  least 20 steps towards its goal (checked every 20 ms); its goal is then brought back to it
+  and it gets the hold torque.
 - **`STOPONHIT ON|OFF`** (stored in NVS, default OFF). When a finger gets its hold short of
   its goal (on an object), its goal is brought back to it, so the servo's internal setpoint
   returns to the finger and the next command is followed at once. ON: goal = reached
