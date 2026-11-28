@@ -572,6 +572,9 @@ void FingersController::changeID(const int currentId, const int newId) {
 
 void FingersController::readPositions(u8 IDN, u8 IDs[], s16 positions[]) {
 
+  // Drop stale bytes before a sync read: SCServo 1.0.2 does not (unlike its other read/write
+  // functions), so one bad reply desynchronised the following reads too (fixed upstream in FTServo 2.0).
+  while (st.pSerial->read() != -1) {}
   st.syncReadPacketTx(IDs, IDN, SMS_STS_PRESENT_POSITION_L, 2);
 
   for (int i = 0; i < IDN; i++) {
@@ -613,6 +616,9 @@ void FingersController::readFeedback(u8 IDN, u8 IDs[],
   const u8 startAddr = SMS_STS_PRESENT_LOAD_L;                                 // 60
   const u8 blockLen = SMS_STS_PRESENT_CURRENT_H - SMS_STS_PRESENT_LOAD_L + 1;  // 11
 
+  // Drop stale bytes before a sync read: SCServo 1.0.2 does not (unlike its other read/write
+  // functions), so one bad reply desynchronised the following reads too (fixed upstream in FTServo 2.0).
+  while (st.pSerial->read() != -1) {}
   st.syncReadPacketTx(IDs, IDN, startAddr, blockLen);
 
   for (int i = 0; i < IDN; i++) {
