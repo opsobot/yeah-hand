@@ -18,7 +18,7 @@ The License Notices
 Build environment used for the CE-assessed firmware:
   Arduino IDE, board package "esp32" by Espressif Systems 3.3.12 (do not update without re-testing).
 
-Command channels: Bluetooth Classic SPP and USB serial (115200), one command per line.
+Command channels: Bluetooth Classic SPP and USB serial (921600), one command per line.
   Each channel has its own session: until "AUTH <password>" succeeds no other command is accepted.
   After power-on the hand does not move until it receives CALIBRATE (no automatic restart).
   Normal commands:   CALIBRATE | TELEMETRY ON|OFF | POWER | BAR | MONKEY | PINCH1 | PINCH2 | <0..100> | ROS a b c d e
@@ -70,7 +70,7 @@ void servoIdDiscovery() {
 
 /// Start-up: loads provisioning; if not provisioned only USB FACTORY commands work (no Bluetooth, no motion). Otherwise starts secured Bluetooth, sets hand side (L/R) and power preset. The hand does not move until CALIBRATE.
 void setup() {
-  Serial.begin(115200);
+  Serial.begin(921600);
   Serial.setTimeout(50);
 
   HandSecurity::loadProvisioning();

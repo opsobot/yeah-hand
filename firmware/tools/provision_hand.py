@@ -61,7 +61,7 @@ def main() -> int:
     ap.add_argument("--register", default="hands_register.csv", help="CSV register of provisioned hands")
     args = ap.parse_args()
 
-    with serial.Serial(args.port, 115200, timeout=0.2) as port:
+    with serial.Serial(args.port, 921600, timeout=0.2) as port:
         # Opening the port resets the ESP32, which then calibrates the hand:
         # ask for the status until it answers (up to about 2 min).
         status = []
