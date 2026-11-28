@@ -747,6 +747,15 @@ bool processServiceCommand(const String &cmd) {
     if (sv) g_out->printf("CYCLE servo %d only\n", sv);
     g_out->printf("OK CYCLE %d s closed + %d s open, %d cycles; any command except INFO/TELEMETRY/SERVICE ON/CYCLE LOG stops it; record kept in flash, read it with CYCLE LOG\n", a, a, b);
     printCycleTemps("CYCLE");
+  } else if (parseOneArg(cmd, "REGS ", 1, 5, a)) {
+    // Diagnosis: every register 0..70 of one servo (EEPROM 0..39, RAM 40..70), one byte each.
+    // Useful: 34 protective torque, 35 protection time, 36 overload torque, 40 torque enable,
+    // 42-43 goal position, 48-49 torque limit, 65 status (fault bits), 66 moving.
+    for (int r = 0; r <= 70; r += 10) {
+      g_out->printf("REGS %d", a);
+      for (int k = r; k < r + 10 && k <= 70; k++) g_out->printf(" %d:%d", k, fc.readRegByte(a, k));
+      g_out->println();
+    }
   } else if (cmd == "HOLDLOG ON" || cmd == "HOLDLOG OFF") {
     fc.setHoldLog(cmd == "HOLDLOG ON");
     reply(cmd == "HOLDLOG ON" ? "OK HOLDLOG ON" : "OK HOLDLOG OFF");

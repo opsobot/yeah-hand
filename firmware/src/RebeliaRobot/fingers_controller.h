@@ -161,6 +161,8 @@ public:
   int readCurrent(const u8 ID);
   /// Pings a servo and prints the result (debug).
   void pingTest(const u8 ID);
+  /// One register byte of a servo (REGS diagnosis); -1 on error.
+  int readRegByte(const u8 ID, const u8 addr) { return st.readByte(ID, addr); }
   /// Torque limit register (48) of a servo, 0..1000; -1 on error.
   int readMaxTorque(const u8 ID);
   // ROS feedback
