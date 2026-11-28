@@ -74,6 +74,9 @@ FingersController::FingersController(Stream* output)
   : SerialBT(output) {
   Serial1.begin(1000000, SERIAL_8N1, S_RXD, S_TXD);
   st.pSerial = &Serial1;
+  // Read timeout in ms (SCServo default 100). A servo answers in < 1 ms at 1 Mbps, so 10 ms is ample;
+  // with 100 ms every missed reply (e.g. a voltage dip when the motors start) froze the loop for 100 ms.
+  st.IOTimeOut = 10;
   while (!Serial1) {
     SerialBT->println("ST3215 serial Not ready");
     delay(100);
