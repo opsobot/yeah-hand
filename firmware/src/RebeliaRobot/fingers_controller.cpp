@@ -402,7 +402,7 @@ void FingersController::grasp(const GraspType graspType, const int graspFactor) 
   u8 IDs[IDN] = { INDEX_ID, MIDDLE_ID, RING_ID, THUMB_ID, THUMB_R_ID };
   s16 Pos[IDN];
   u16 Speed[IDN] = { 2000, 2000, 2000, 2000, 2000 };
-  u8 Acc[IDN] = { 200, 200, 200, 200, 200 };
+  u8 Acc[IDN] = { 0, 0, 0, 0, 0 };  // 0 = maximum acceleration (SWEEP 28/11: shortest reversal delay)
 
   bool positionSet = false;
   for (size_t frame = 0; frame < getTrajectorySize(graspType) - 1; frame++) {
@@ -775,7 +775,7 @@ void FingersController::move(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[])
     int k = ids[i] - 1;
     cmdGoal[k] = pos[i];
     holdPending[k] = true;  // hold once this servo stops (see holdUpdate)
-    holdCheckAt[k] = t + 300;
+    holdCheckAt[k] = t + 100;
     holdStable[k] = 0;
     holdLastPos[k] = -1;
   }
@@ -1068,7 +1068,7 @@ void FingersController::applyHoldTorque(u8 IDN, u8 IDs[]) {
 // Then: with stopOnLoadHit its goal becomes the reached position; it drops to HOLD_LOAD.
 void FingersController::holdUpdate() {
   if ((long)(millis() - hold_next_check) < 0) return;
-  hold_next_check = millis() + 50;
+  hold_next_check = millis() + 20;
   for (int k = 0; k < SERVOS_SIZE; k++) {
     if (!holdPending[k] || (long)(millis() - holdCheckAt[k]) < 0) continue;
     u8 id = k + 1;
@@ -1083,10 +1083,15 @@ void FingersController::holdUpdate() {
     holdLastPos[k] = pos;
     // "moving" is the servo's internal setpoint still travelling towards the goal, not the
     // finger moving (test 28/11, diag/old-holdlog): on an object the finger stops but the
-    // setpoint goes on to the goal, then moving = 0. After a reversal the setpoint first comes
-    // back from the old goal and pulls the finger the old way (~0.8 s): moving stays 1, so no
-    // hold in that phase. "Position still" must not be used. 5 s cap (thermal safety).
-    bool done = abs(pos - cmdGoal[k]) <= 8 || moving == 0 || millis() - moveStartMs[k] > 5000;
+    // setpoint runs on to the goal and moving becomes 0 only when it arrives (up to ~1.7 s).
+    // The further it runs, the longer a following opposite command is delayed (setpoint comes
+    // back at the commanded speed, SWEEP 28/11: ~0.8 s at 2000). So a finger is also taken as
+    // blocked on an object as soon as it is still for 3 checks (~60 ms) after moving at least
+    // 20 steps towards its goal. Still but further from the goal than at the start = being
+    // dragged the old way after a reversal: not blocked, wait. 5 s cap (thermal safety).
+    int progress = abs(cmdGoal[k] - moveStartPos[k]) - abs(cmdGoal[k] - pos);
+    bool blocked = holdStable[k] >= 3 && progress > 20;
+    bool done = abs(pos - cmdGoal[k]) <= 8 || moving == 0 || blocked || millis() - moveStartMs[k] > 5000;
     if (!done) continue;
     u8 ids[1] = { id };
     // Stopped short of the goal (on an object): its internal setpoint has run on to the goal.
@@ -1101,7 +1106,7 @@ void FingersController::holdUpdate() {
       if (!stop_on_load_hit) g = abs(toGoal) > 100 ? pos + (toGoal > 0 ? 100 : -100) : cmdGoal[k];
       s16 p1[1] = { (s16)g };
       u16 v1[1] = { 3000 };
-      u8 a1[1] = { 200 };
+      u8 a1[1] = { 0 };
       writeGoals(1, ids, p1, v1, a1);
     }
     if (hold_log)
