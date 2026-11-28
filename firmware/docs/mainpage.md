@@ -139,9 +139,12 @@ Directions and positions differ for left and right hands (`LS_` / `RS_` arrays).
   `HOLD_LOAD` (80) to limit heat, independently of the other fingers; restoreWorkTorque()
   puts the working torque back before its next movement. `HOLD <n>` changes it until restart
   (tests).
-- **`STOPONHIT ON|OFF`** (stored in NVS, default OFF): OFF = in the holding phase the
-  finger keeps pushing towards the commanded goal with HOLD_LOAD, so it closes further if the
-  object is removed or yields. ON = its goal becomes the reached position, so it stays still.
+- **`STOPONHIT ON|OFF`** (stored in NVS, default OFF). When a finger gets its hold short of
+  its goal (on an object), its goal is brought back to it, so the servo's internal setpoint
+  returns to the finger and the next command is followed at once. ON: goal = reached
+  position, the finger stays still if the object is removed. OFF: goal 100 steps (~9 deg)
+  beyond it, the finger keeps pushing with HOLD_LOAD and closes at most 100 steps more if the
+  object is removed.
 
 ## Safety (FingersController::safetyFeature(), every second)
 

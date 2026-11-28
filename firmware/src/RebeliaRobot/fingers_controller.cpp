@@ -1089,9 +1089,18 @@ void FingersController::holdUpdate() {
     bool done = abs(pos - cmdGoal[k]) <= 8 || moving == 0 || millis() - moveStartMs[k] > 5000;
     if (!done) continue;
     u8 ids[1] = { id };
-    if (stop_on_load_hit) {  // stay here if the object is removed
-      s16 p1[1] = { (s16)pos };
-      u16 v1[1] = { 2000 };
+    // Stopped short of the goal (on an object): its internal setpoint has run on to the goal.
+    // Bring the goal back to the finger so the setpoint returns there during the hold and the
+    // next command is followed at once (test 28/11: otherwise the finger was dragged the old
+    // way for up to 0.8 s). STOPONHIT ON: goal = reached position. OFF: 100 steps beyond it,
+    // so the finger keeps pushing (with HOLD_LOAD) and closes at most 100 steps (~9 deg) more
+    // if the object is removed.
+    int toGoal = cmdGoal[k] - pos;
+    if (abs(toGoal) > 8) {
+      int g = pos;
+      if (!stop_on_load_hit) g = abs(toGoal) > 100 ? pos + (toGoal > 0 ? 100 : -100) : cmdGoal[k];
+      s16 p1[1] = { (s16)g };
+      u16 v1[1] = { 3000 };
       u8 a1[1] = { 200 };
       writeGoals(1, ids, p1, v1, a1);
     }
