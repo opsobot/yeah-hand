@@ -841,6 +841,9 @@ bool processServiceCommand(const String &cmd) {
       for (int k = r; k < r + 10 && k <= 70; k++) g_out->printf(" %d:%d", k, fc.readRegByte(a, k));
       g_out->println();
     }
+  } else if (parseOneArg(cmd, "LEAD ", 0, 2000, a)) {
+    fc.setCarrotLead(a);
+    g_out->printf("OK LEAD %d (until restart)\n", a);
   } else if (cmd == "SWEEP") {
     runSweep();
   } else if (cmd == "SWEEP SHOW") {

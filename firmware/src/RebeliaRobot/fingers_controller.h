@@ -352,6 +352,9 @@ public:
   void setStopOnLoadHit(bool on) { stop_on_load_hit = on; }
   /// HOLDLOG ON|OFF (service, until restart): print every move, restore and hold per servo.
   void setHoldLog(bool on) { hold_log = on; }
+  /// LEAD <steps> (service, until restart): carrot distance ahead of the finger, 0 = off.
+  void setCarrotLead(int steps) { carrot_lead = steps; }
+  int carrotLead() const { return carrot_lead; }
   bool stopOnLoadHit() const { return stop_on_load_hit; }
   bool anySafetyTripped() const {
     for (int i = 0; i < SERVOS_SIZE; i++)
@@ -403,6 +406,11 @@ private:
   unsigned long holdCheckAt[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };             // first check (300 ms after the start)
   uint8_t holdStable[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };                    // consecutive checks without movement
   s16 holdLastPos[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
+  bool carrying[SERVOS_SIZE] = { false, false, false, false, false };  // carrot running (goal ahead of the finger)
+  s16 carrotGoal[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
+  u16 carrySpeed[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
+  u8 carryAcc[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
+  int carrot_lead = 250;  // steps ahead of the finger (LEAD command, 0 = off)
   bool resyncPending[SERVOS_SIZE] = { false, false, false, false, false };  // goal to write again when moving = 0
   s16 resyncGoal[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
   unsigned long resyncAt[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };

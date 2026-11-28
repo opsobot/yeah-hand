@@ -769,7 +769,21 @@ void FingersController::move(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[])
   if (n == 0) return;
   noteMoveStart(n, ids, pos);
   restoreWorkTorque(n, ids);
-  writeGoals(n, ids, pos, spd, acc);
+  // Carrot: the servo gets a goal at most carrot_lead steps ahead of the finger, moved forward
+  // by holdUpdate() every 20 ms up to the final goal. On an object the servo's internal
+  // setpoint can run at most carrot_lead beyond the finger, so an opposite command is followed
+  // at once (test 28/11: with the far goal the setpoint ran on and an opening came up to 0.8 s late).
+  s16 first[SERVOS_SIZE];
+  for (u8 i = 0; i < n; i++) {
+    int k = ids[i] - 1;
+    int d = pos[i] - moveStartPos[k];
+    carrying[k] = carrot_lead > 0 && abs(d) > carrot_lead + 50;
+    first[i] = carrying[k] ? moveStartPos[k] + (d > 0 ? carrot_lead : -carrot_lead) : pos[i];
+    carrotGoal[k] = first[i];
+    carrySpeed[k] = spd[i];
+    carryAcc[k] = acc[i];
+  }
+  writeGoals(n, ids, first, spd, acc);
   unsigned long t = millis();
   for (u8 i = 0; i < n; i++) {
     int k = ids[i] - 1;
@@ -1073,6 +1087,27 @@ void FingersController::applyHoldTorque(u8 IDN, u8 IDs[]) {
 void FingersController::holdUpdate() {
   if ((long)(millis() - hold_next_check) < 0) return;
   hold_next_check = millis() + 20;
+  // Carrot: move each carrying servo's goal forward, carrot_lead steps ahead of the finger.
+  for (int k = 0; k < SERVOS_SIZE; k++) {
+    if (!carrying[k]) continue;
+    u8 id = k + 1;
+    int p = st.ReadPos(id);
+    if (p < 0) continue;
+    int dir = cmdGoal[k] > moveStartPos[k] ? 1 : -1;
+    int next = p + dir * carrot_lead;
+    if ((cmdGoal[k] - next) * dir <= 0) {  // final goal within reach
+      next = cmdGoal[k];
+      carrying[k] = false;
+    } else if ((next - carrotGoal[k]) * dir < 20) {
+      continue;  // not advanced enough (or blocked): keep the current goal
+    }
+    carrotGoal[k] = next;
+    u8 ids[1] = { id };
+    s16 p1[1] = { (s16)next };
+    u16 v1[1] = { carrySpeed[k] };
+    u8 a1[1] = { carryAcc[k] };
+    st.SyncWritePosEx(ids, 1, p1, v1, a1);
+  }
   // Second resync: the servo sometimes ignores a goal written while its trajectory is still
   // running (test 28/11: the setpoint stayed at the far goal, opening ~0.75 s late). When the
   // old trajectory has finished (moving = 0), write the goal again, 1 step apart so the
@@ -1115,8 +1150,11 @@ void FingersController::holdUpdate() {
     // dragged the old way after a reversal: not blocked, wait. 5 s cap (thermal safety).
     int progress = abs(cmdGoal[k] - moveStartPos[k]) - abs(cmdGoal[k] - pos);
     bool blocked = holdStable[k] >= 3 && progress > 20;
-    bool done = abs(pos - cmdGoal[k]) <= 8 || moving == 0 || blocked || millis() - moveStartMs[k] > 5000;
+    // While the carrot is running, moving = 0 only means the setpoint caught up with the
+    // carrot: not a reason to hold (only "blocked" is).
+    bool done = abs(pos - cmdGoal[k]) <= 8 || (moving == 0 && !carrying[k]) || blocked || millis() - moveStartMs[k] > 5000;
     if (!done) continue;
+    carrying[k] = false;
     u8 ids[1] = { id };
     // Stopped short of the goal (on an object): its internal setpoint has run on to the goal.
     // Bring the goal back to the finger so the setpoint returns there during the hold and the
