@@ -419,6 +419,80 @@ int g_kSettleMs = 1000;  // wait after the servo is still, before reading the po
 // Still = the position of every selected servo changes by less than 2 steps over 500 ms
 // (a slow finger at low torque can report "not moving" before it has started), at most
 // 10 s; then wait the settle time. Runs the safety check every second.
+// ---------- Reversal latency sweep (service command SWEEP, diagnosis) ----------
+// With an object in the hand, for every speed/acceleration pair: close the 4 flexion servos
+// on the object at full torque (no hold), wait 2 s (the servo's internal setpoint reaches the
+// far goal), then command the opening and sample the positions every 10 ms for 2 s.
+// Per servo: delay = ms until it has opened 20 steps beyond its start, dip = steps it first
+// moved the closing way, open = ms until within 30 steps of the open goal (-1 = not reached).
+void runSweep() {
+  if (!g_calibrated) {
+    reply("ERR NOT CALIBRATED: send CALIBRATE first");
+    return;
+  }
+  static const u16 SPEEDS[] = { 0, 1000, 2000, 3000, 4000 };
+  static const u8 ACCS[] = { 0, 50, 100, 200, 254 };
+  u8 ids[4] = { 1, 2, 3, 4 };
+  s16 closed[4], open[4];
+  for (int k = 0; k < 4; k++) {
+    closed[k] = fc.getPosFromFactor(k, 100);
+    open[k] = fc.getPosFromFactor(k, 0);
+  }
+  const SafetyLimits &lim = fc.safetyLimits();
+  int savedHold = lim.HOLD_LOAD;
+  fc.setHoldLoad(1000);  // no holding phase during the sweep
+  fc.setMaxTorque(4, ids, (u16[]){ (u16)lim.MAX_LOAD, (u16)lim.MAX_LOAD, (u16)lim.MAX_LOAD, (u16)lim.TF_MAX_LOAD });
+  g_out->println("SWEEP spd acc | id1 delay/dip/open | id2 | id3 | id4   (ms, steps, ms)");
+  bool aborted = false;
+  for (unsigned si = 0; si < sizeof(SPEEDS) / sizeof(SPEEDS[0]) && !aborted; si++) {
+    for (unsigned ai = 0; ai < sizeof(ACCS) / sizeof(ACCS[0]) && !aborted; ai++) {
+      u16 spd[4] = { SPEEDS[si], SPEEDS[si], SPEEDS[si], SPEEDS[si] };
+      u8 acc[4] = { ACCS[ai], ACCS[ai], ACCS[ai], ACCS[ai] };
+      // open fully, at a known moderate speed
+      u16 s0[4] = { 2000, 2000, 2000, 2000 };
+      u8 a0[4] = { 200, 200, 200, 200 };
+      fc.rawGoals(4, ids, open, s0, a0);
+      delay(2500);
+      // close on the object with the parameters under test, wait for the setpoint to arrive
+      fc.rawGoals(4, ids, closed, spd, acc);
+      delay(2000);
+      fc.safetyFeature();
+      if (fc.anySafetyTripped()) {
+        aborted = true;
+        break;
+      }
+      s16 start[4];
+      fc.readPositions(4, ids, start);
+      // reversal: open
+      fc.rawGoals(4, ids, open, spd, acc);
+      unsigned long t0 = millis();
+      int delayMs[4] = { -1, -1, -1, -1 }, openMs[4] = { -1, -1, -1, -1 }, dip[4] = { 0, 0, 0, 0 };
+      while (millis() - t0 < 2000) {
+        s16 p[4];
+        fc.readPositions(4, ids, p);
+        int t = millis() - t0;
+        for (int k = 0; k < 4; k++) {
+          int dirOpen = open[k] > start[k] ? 1 : -1;
+          int moved = (p[k] - start[k]) * dirOpen;  // > 0 towards open
+          if (-moved > dip[k]) dip[k] = -moved;
+          if (delayMs[k] < 0 && moved > 20) delayMs[k] = t;
+          if (openMs[k] < 0 && abs(p[k] - open[k]) <= 30) openMs[k] = t;
+        }
+        delay(10);
+      }
+      g_out->printf("SWEEP %4u %3u | %4d/%3d/%4d | %4d/%3d/%4d | %4d/%3d/%4d | %4d/%3d/%4d\n", SPEEDS[si], ACCS[ai],
+                    delayMs[0], dip[0], openMs[0], delayMs[1], dip[1], openMs[1], delayMs[2], dip[2], openMs[2],
+                    delayMs[3], dip[3], openMs[3]);
+    }
+  }
+  if (aborted) g_out->println("SWEEP STOPPED: safety fault (see SAFETY message)");
+  fc.setHoldLoad(savedHold);
+  fc.forgetGoals();
+  fc.requestHold();
+  g_closurePercent = g_newClosurePercent = 0;  // the hand ends open
+  g_out->println("SWEEP END");
+}
+
 /// KTEST: waits until the servos are still (< 2 steps in 500 ms, max 10 s) plus the settle time; false on a safety fault.
 bool kWaitStill(u8 ids[], int n) {
   unsigned long t0 = millis(), lastSafety = millis();
@@ -756,6 +830,8 @@ bool processServiceCommand(const String &cmd) {
       for (int k = r; k < r + 10 && k <= 70; k++) g_out->printf(" %d:%d", k, fc.readRegByte(a, k));
       g_out->println();
     }
+  } else if (cmd == "SWEEP") {
+    runSweep();
   } else if (cmd == "HOLDLOG ON" || cmd == "HOLDLOG OFF") {
     fc.setHoldLog(cmd == "HOLDLOG ON");
     reply(cmd == "HOLDLOG ON" ? "OK HOLDLOG ON" : "OK HOLDLOG OFF");

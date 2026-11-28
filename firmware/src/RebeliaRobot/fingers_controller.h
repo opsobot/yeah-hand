@@ -161,6 +161,12 @@ public:
   int readCurrent(const u8 ID);
   /// Pings a servo and prints the result (debug).
   void pingTest(const u8 ID);
+  /// SWEEP diagnosis: raw goal write (no hold logic, no verification).
+  void rawGoals(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[]) { st.SyncWritePosEx(IDs, IDN, Pos, Speed, Acc); }
+  /// Forget the commanded goals (the next move() writes every servo).
+  void forgetGoals() {
+    for (int i = 0; i < SERVOS_SIZE; i++) cmdGoal[i] = -1;
+  }
   /// One register byte of a servo (REGS diagnosis); -1 on error.
   int readRegByte(const u8 ID, const u8 addr) { return st.readByte(ID, addr); }
   /// Torque limit register (48) of a servo, 0..1000; -1 on error.
