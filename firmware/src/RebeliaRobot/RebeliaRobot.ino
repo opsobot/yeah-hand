@@ -22,7 +22,7 @@ Command channels: Bluetooth Classic SPP and USB serial (115200), one command per
   Each channel has its own session: until "AUTH <password>" succeeds no other command is accepted.
   After power-on the hand does not move until it receives CALIBRATE (no automatic restart).
   Normal commands:   CALIBRATE | TELEMETRY ON|OFF | POWER | BAR | MONKEY | PINCH1 | PINCH2 | <0..100> | ROS a b c d e
-                     FI|FM|FR|FT|RT <0..100> | INFO <1..5> | POS | CONTROL
+                     FI|FM|FR|FT|RT <0..100> | INFO <1..5> | POS | STOPONLOAD [ON|OFF] | CONTROL
                      LOGOUT | SETPASS <old> <new> | PAIRING | UNPAIR ALL | SERVICE ON | HELP
   Service commands (only after SERVICE ON):
                      INSTALL | TEST | CALIBRATE | SETCENTER <1..5> | SETPINCH <-40..40>
@@ -103,6 +103,7 @@ void setup() {
     fc.setPowerPreset("5A");
   }
   Serial.printf("Power preset: %s\n", fc.powerPresetName());
+  fc.setStopOnLoadHit(loadStopOnLoadHit());
 
   // No movement at power-on (Machinery Directive Annex I 1.2.3 / 1.2.6): the hand
   // stays still until it receives CALIBRATE from an authenticated client.
@@ -457,7 +458,9 @@ void runKTest(int sel, int start, int step, int steps) {
   int limits[MAXSTEPS + 1][1];
   int pos[MAXSTEPS + 1][1];
   int savedHold = lim.HOLD_LOAD;
+  bool savedStop = fc.stopOnLoadHit();
   fc.setHoldLoad(1000);  // no holding phase during the test
+  fc.setStopOnLoadHit(false);  // the finger must keep pushing at every step
 
   g_out->printf("KTEST grasp %s, servo %s, start %d, step %d, %d steps, settle %d ms, preset %s\n",
                 FingersController::getGraspStringByType(g_grasp_type).c_str(), KSERVO_NAME[sel], start, step, steps,
@@ -531,6 +534,7 @@ void runKTest(int sel, int start, int step, int steps) {
   }
   // Back to normal: preset working torque, then the holding phase
   fc.setHoldLoad(savedHold);
+  fc.setStopOnLoadHit(savedStop);
   for (int k = 0; k < n; k++) {
     u8 id = ids[k];
     fc.setMaxTorque(id, id == FingersController::THUMB_ID ? lim.TF_MAX_LOAD : lim.MAX_LOAD);
@@ -595,6 +599,23 @@ String loadPowerPreset() {
   String name = cfg.getString("power", "5A");
   cfg.end();
   return name;
+}
+
+/// STOPONLOAD setting stored in NVS "yhcfg" (default OFF).
+bool loadStopOnLoadHit() {
+  Preferences cfg;
+  cfg.begin("yhcfg", true);
+  bool on = cfg.getBool("stopld", false);
+  cfg.end();
+  return on;
+}
+
+/// Stores the STOPONLOAD setting in NVS (kept after a restart).
+void saveStopOnLoadHit(bool on) {
+  Preferences cfg;
+  cfg.begin("yhcfg", false);
+  cfg.putBool("stopld", on);
+  cfg.end();
 }
 
 /// Stores the power preset name in NVS (applied at the next start-up).
@@ -851,13 +872,25 @@ void processStringCmd(const String &cmd, HandSecurity::Session &session) {
     g_out->printf("Positions: %d %d %d %d\n", pos[0], pos[1], pos[2], pos[3]);
     return;
   }
+  // Holding phase behaviour of grasps and ROS (stored, kept after a restart)
+  if (cmd == "STOPONLOAD ON" || cmd == "STOPONLOAD OFF") {
+    bool on = cmd == "STOPONLOAD ON";
+    fc.setStopOnLoadHit(on);
+    saveStopOnLoadHit(on);
+    reply(on ? "OK STOPONLOAD ON: on contact the fingers stay where they stopped" : "OK STOPONLOAD OFF: on contact the fingers keep pushing with the hold torque");
+    return;
+  }
+  if (cmd == "STOPONLOAD") {
+    reply(fc.stopOnLoadHit() ? "STOPONLOAD ON" : "STOPONLOAD OFF");
+    return;
+  }
   if (cmd == "CONTROL") {
     gFsmState = FSM::Control;
     reply("OK CONTROL");
     return;
   }
   if (cmd == "HELP") {
-    reply("Commands: CALIBRATE, TELEMETRY ON|OFF, POWER|BAR|MONKEY|PINCH1|PINCH2, 0..100, ROS a b c d e, FI|FM|FR|FT|RT n, INFO id, POS, CONTROL,");
+    reply("Commands: CALIBRATE, TELEMETRY ON|OFF, POWER|BAR|MONKEY|PINCH1|PINCH2, 0..100, ROS a b c d e, FI|FM|FR|FT|RT n, INFO id, POS, STOPONLOAD [ON|OFF], CONTROL,");
     reply("LOGOUT, SETPASS old new, PAIRING, UNPAIR ALL, SERVICE ON");
     return;
   }

@@ -92,7 +92,6 @@ void FingersController::tendonInstallation() {
   // holding phase (restore before each move) would write a torque limit of 0, so the
   // fingers after the first one would not move.
   u8 allIDs[SERVOS_SIZE] = { INDEX_ID, MIDDLE_ID, RING_ID, THUMB_ID, THUMB_R_ID };
-  hold_active = false;
   setMaxTorque(SERVOS_SIZE, allIDs, (u16[]){ (u16)limits.MAX_LOAD, (u16)limits.MAX_LOAD, (u16)limits.MAX_LOAD, (u16)limits.TF_MAX_LOAD, 200 });
   for (int IDX = VectorIdx::Index; IDX <= VectorIdx::Thumb; IDX++) {
     int ID = getMotorIdByVectorIndex((VectorIdx)IDX);
@@ -746,16 +745,42 @@ void FingersController::move(u8 IDN, VectorIdx IDXs[], const u8 Factor[], u16 Sp
 }
 
 void FingersController::move(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[]) {
-  restoreWorkTorque(IDN, IDs);
-  st.SyncWritePosEx(IDs, IDN, Pos, Speed, Acc);
-  hold_pending = true;  // hold once the fingers stop (see holdUpdate)
-  hold_check_at = millis() + 300;
+  // Only the servos with a new goal: a repeated command (e.g. ROS streamed at a fixed rate)
+  // must not restore the working torque of a servo that is holding an object.
+  u8 ids[SERVOS_SIZE];
+  s16 pos[SERVOS_SIZE];
+  u16 spd[SERVOS_SIZE];
+  u8 acc[SERVOS_SIZE];
+  u8 n = 0;
+  for (u8 i = 0; i < IDN && n < SERVOS_SIZE; i++) {
+    if (IDs[i] < 1 || IDs[i] > SERVOS_SIZE) continue;
+    if (cmdGoal[IDs[i] - 1] == Pos[i]) continue;
+    ids[n] = IDs[i];
+    pos[n] = Pos[i];
+    spd[n] = Speed[i];
+    acc[n] = Acc[i];
+    n++;
+  }
+  if (n == 0) return;
+  restoreWorkTorque(n, ids);
+  st.SyncWritePosEx(ids, n, pos, spd, acc);
+  unsigned long t = millis();
+  for (u8 i = 0; i < n; i++) {
+    int k = ids[i] - 1;
+    cmdGoal[k] = pos[i];
+    holdPending[k] = true;  // hold once this servo stops (see holdUpdate)
+    holdCheckAt[k] = t + 300;
+    holdStable[k] = 0;
+    holdLastPos[k] = -1;
+  }
 }
 
 void FingersController::moveUntilLoadLimitHit(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[]) {
 
   restoreWorkTorque(IDN, IDs);
   st.SyncWritePosEx(IDs, IDN, Pos, Speed, Acc);
+  for (u8 i = 0; i < IDN; i++)
+    if (IDs[i] >= 1 && IDs[i] <= SERVOS_SIZE) cmdGoal[IDs[i] - 1] = Pos[i];
   delay(100);
   unsigned long t1 = millis();
   const unsigned long TIMEOUT_MS = 6000;  // 6 second timeout
@@ -768,7 +793,10 @@ void FingersController::moveUntilLoadLimitHit(u8 IDN, u8 IDs[], s16 Pos[], u16 S
     }
   }
   setCurPosAsTarget(IDN, IDs);
-  applyHoldTorque();
+  // The goal is now where the servo stopped: the next move() must always be executed.
+  for (u8 i = 0; i < IDN; i++)
+    if (IDs[i] >= 1 && IDs[i] <= SERVOS_SIZE) cmdGoal[IDs[i] - 1] = -1;
+  applyHoldTorque(IDN, IDs);
 }
 
 void FingersController::moveUntilLoadLimitHit(u8 ID, s16 pos, u16 speed, u8 acc) {
@@ -804,7 +832,10 @@ u16 FingersController::respectTorqueLimits(u8 ID, u16 torque) const {
 void FingersController::setMaxTorque(const u8 ID, const u16 maxTorque) {
 
   auto limitedMaxTorque = respectTorqueLimits(ID, maxTorque);
-  if (ID >= 1 && ID <= SERVOS_SIZE) work_torque[ID] = limitedMaxTorque;
+  if (ID >= 1 && ID <= SERVOS_SIZE) {
+    work_torque[ID] = limitedMaxTorque;
+    holdActive[ID - 1] = false;  // the limit is now the working torque
+  }
   // Torque NOT switched off and on around the write: the torque limit (register 48) is in RAM
   // and can be written with the torque on. If enabled, the servo moves its goal to the current
   // position and does not push any more (the new limit would have no effect on a held object).
@@ -820,7 +851,10 @@ void FingersController::setMaxTorque(const u8 IDN, u8 IDs[], const u16 MaxTorque
   // Convert to bytes
   for (int i = 0; i < IDN; i++) {
     auto maxTorque = respectTorqueLimits(IDs[i], MaxTorque[i]);
-    if (IDs[i] >= 1 && IDs[i] <= SERVOS_SIZE) work_torque[IDs[i]] = maxTorque;
+    if (IDs[i] >= 1 && IDs[i] <= SERVOS_SIZE) {
+      work_torque[IDs[i]] = maxTorque;
+      holdActive[IDs[i] - 1] = false;  // the limit is now the working torque
+    }
     bytes[i * 2] = maxTorque & 0xFF;             // Low byte
     bytes[i * 2 + 1] = (maxTorque >> 8) & 0xFF;  // High byte
   }
@@ -937,33 +971,61 @@ void FingersController::writeTorqueLimits(u8 IDN, u8 IDs[], const u16 torque[]) 
   st.syncWrite(IDs, IDN, SMS_STS_TORQUE_LIMIT_L, bytes, 2);
 }
 
-// Back to the working torque before a movement (only if the hold torque was applied).
+// Back to the working torque before a movement (only the listed servos that are holding).
 void FingersController::restoreWorkTorque(u8 IDN, u8 IDs[]) {
-  if (!hold_active) return;
-  u8 allIDs[SERVOS_SIZE] = { INDEX_ID, MIDDLE_ID, RING_ID, THUMB_ID, THUMB_R_ID };
+  u8 ids[SERVOS_SIZE];
   u16 torque[SERVOS_SIZE];
-  for (int i = 0; i < SERVOS_SIZE; i++) torque[i] = work_torque[allIDs[i]];
-  writeTorqueLimits(SERVOS_SIZE, allIDs, torque);
-  hold_active = false;
-}
-
-// Lower every servo to HOLD_LOAD (never above its working torque).
-void FingersController::applyHoldTorque() {
-  u8 allIDs[SERVOS_SIZE] = { INDEX_ID, MIDDLE_ID, RING_ID, THUMB_ID, THUMB_R_ID };
-  u16 torque[SERVOS_SIZE];
-  for (int i = 0; i < SERVOS_SIZE; i++) {
-    u16 w = work_torque[allIDs[i]];
-    torque[i] = (w > 0 && w < limits.HOLD_LOAD) ? w : (u16)limits.HOLD_LOAD;
+  u8 n = 0;
+  for (u8 i = 0; i < IDN && n < SERVOS_SIZE; i++) {
+    if (IDs[i] < 1 || IDs[i] > SERVOS_SIZE || !holdActive[IDs[i] - 1]) continue;
+    ids[n] = IDs[i];
+    torque[n] = work_torque[IDs[i]];
+    holdActive[IDs[i] - 1] = false;
+    n++;
   }
-  writeTorqueLimits(SERVOS_SIZE, allIDs, torque);
-  hold_active = true;
-  hold_pending = false;
+  if (n > 0) writeTorqueLimits(n, ids, torque);
 }
 
-// Called from the main loop: after an asynchronous movement (grasp), hold when the fingers stop.
+// Lower the listed servos to HOLD_LOAD (never above their working torque).
+void FingersController::applyHoldTorque(u8 IDN, u8 IDs[]) {
+  u8 ids[SERVOS_SIZE];
+  u16 torque[SERVOS_SIZE];
+  u8 n = 0;
+  for (u8 i = 0; i < IDN && n < SERVOS_SIZE; i++) {
+    if (IDs[i] < 1 || IDs[i] > SERVOS_SIZE) continue;
+    u16 w = work_torque[IDs[i]];
+    ids[n] = IDs[i];
+    torque[n] = (w > 0 && w < limits.HOLD_LOAD) ? w : (u16)limits.HOLD_LOAD;
+    holdActive[IDs[i] - 1] = true;
+    holdPending[IDs[i] - 1] = false;
+    n++;
+  }
+  if (n > 0) writeTorqueLimits(n, ids, torque);
+}
+
+// Called from the main loop: every 50 ms, each servo moved by move() is checked on its own.
+// It has finished when it no longer reports "moving", or is within 8 steps of its goal, or
+// its position changed by at most 2 steps over 3 checks (150 ms, pushing on an object).
+// Then: with stopOnLoadHit its goal becomes the reached position; it drops to HOLD_LOAD.
 void FingersController::holdUpdate() {
-  if (!hold_pending || (long)(millis() - hold_check_at) < 0) return;
-  hold_check_at = millis() + 50;  // check every 50 ms
-  u8 allIDs[SERVOS_SIZE] = { INDEX_ID, MIDDLE_ID, RING_ID, THUMB_ID, THUMB_R_ID };
-  if (stalled(SERVOS_SIZE, allIDs)) applyHoldTorque();
+  if ((long)(millis() - hold_next_check) < 0) return;
+  hold_next_check = millis() + 50;
+  for (int k = 0; k < SERVOS_SIZE; k++) {
+    if (!holdPending[k] || (long)(millis() - holdCheckAt[k]) < 0) continue;
+    u8 id = k + 1;
+    int pos = st.ReadPos(id);
+    int moving = st.ReadMove(id);
+    if (pos < 0 || moving < 0) continue;  // missed reply: try again at the next check
+    if (holdLastPos[k] >= 0 && abs(pos - holdLastPos[k]) <= 2) {
+      if (holdStable[k] < 255) holdStable[k]++;
+    } else {
+      holdStable[k] = 0;
+    }
+    holdLastPos[k] = pos;
+    bool done = moving == 0 || abs(pos - cmdGoal[k]) <= 8 || holdStable[k] >= 3;
+    if (!done) continue;
+    if (stop_on_load_hit) st.WritePosEx(id, pos, 2000, 200);  // stay here if the object is removed
+    u8 ids[1] = { id };
+    applyHoldTorque(1, ids);
+  }
 }

@@ -86,8 +86,9 @@ once, only the last is executed.
 | | FingersController::moveUntilLoadLimitHit() | FingersController::move() |
 |---|---|---|
 | Blocking | yes (until stopped, max 6 s) | no |
-| At the end | goal = present position, hold torque at once | holding phase armed, applied by holdUpdate() when all fingers stop |
-| Used by | ROS, FI..RT, MOVE, CALIBRATE, INSTALL, prepareGrasp(), CYCLE on one servo | grasp() (closure 0..100 of a grasp), KTEST |
+| At the end | goal = present position, hold torque at once | per servo: holdUpdate() applies the hold torque as soon as that servo has finished; with `STOPONLOAD ON` its goal also becomes the reached position |
+| Used by | FI..RT, MOVE, CALIBRATE, INSTALL, prepareGrasp(), CYCLE on one servo | ROS, grasp() (closure 0..100 of a grasp), KTEST |
+| Repeated identical command | executed again | ignored for the servos whose goal did not change (ROS streamed at a fixed rate does not keep the working torque on) |
 
 "Stopped" = no servo reports the *moving* flag: the target was reached or the torque limit
 was hit on an object.
@@ -132,9 +133,14 @@ Directions and positions differ for left and right hands (`LS_` / `RS_` arrays).
 - **Working torque**: setMaxTorque() writes the limit capped by the preset and remembers it
   in `work_torque[]`. Written live, with the torque on (switching the torque off and on would
   move the goal to the present position and the finger would stop pushing).
-- **Holding phase**: when a movement has finished, every servo drops to `HOLD_LOAD` (80) to
-  limit heat; restoreWorkTorque() puts the working torque back before the next movement.
-  `HOLD <n>` changes it until restart (tests).
+- **Holding phase**, per servo: when a servo has finished its movement (not moving, or
+  within 8 steps of its goal, or still for 150 ms while pushing on an object) it drops to
+  `HOLD_LOAD` (80) to limit heat, independently of the other fingers; restoreWorkTorque()
+  puts the working torque back before its next movement. `HOLD <n>` changes it until restart
+  (tests).
+- **`STOPONLOAD ON|OFF`** (stored in NVS, default OFF): OFF = in the holding phase the
+  finger keeps pushing towards the commanded goal with HOLD_LOAD, so it closes further if the
+  object is removed or yields. ON = its goal becomes the reached position, so it stays still.
 
 ## Safety (FingersController::safetyFeature(), every second)
 
@@ -180,7 +186,7 @@ Directions and positions differ for left and right hands (`LS_` / `RS_` arrays).
 | `SERVICE OFF` | — | back to Control |
 
 Normal commands: `CALIBRATE`, `TELEMETRY ON|OFF`, `POWER|BAR|MONKEY|PINCH1|PINCH2`, `0..100`,
-`ROS a b c d e`, `FI|FM|FR|FT|RT <0..100>`, `INFO <id>`, `POS`, `CONTROL`, `HELP`, `LOGOUT`,
+`ROS a b c d e`, `FI|FM|FR|FT|RT <0..100>`, `INFO <id>`, `POS`, `STOPONLOAD [ON|OFF]`, `CONTROL`, `HELP`, `LOGOUT`,
 `SETPASS <old> <new>`, `PAIRING`, `UNPAIR ALL`, `SERVICE ON`.
 
 ## Data kept in flash (NVS)
@@ -188,7 +194,7 @@ Normal commands: `CALIBRATE`, `TELEMETRY ON|OFF`, `POWER|BAR|MONKEY|PINCH1|PINCH
 | Namespace | Content |
 |---|---|
 | `yhsec` | password, serial, model (L/R) |
-| `yhcfg` | power preset |
+| `yhcfg` | power preset, STOPONLOAD |
 | `yhcycle` | last CYCLE log |
 | `yhtlog` | last TLOG record |
 
