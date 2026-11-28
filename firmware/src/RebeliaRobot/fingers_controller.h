@@ -403,6 +403,9 @@ private:
   unsigned long holdCheckAt[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };             // first check (300 ms after the start)
   uint8_t holdStable[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };                    // consecutive checks without movement
   s16 holdLastPos[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
+  bool resyncPending[SERVOS_SIZE] = { false, false, false, false, false };  // goal to write again when moving = 0
+  s16 resyncGoal[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
+  unsigned long resyncAt[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
   s16 cmdGoal[SERVOS_SIZE] = { -1, -1, -1, -1, -1 };                      // last commanded goal (not the reached position)
   unsigned long hold_next_check = 0;
   bool stop_on_load_hit = false;

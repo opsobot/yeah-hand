@@ -774,6 +774,7 @@ void FingersController::move(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[])
   for (u8 i = 0; i < n; i++) {
     int k = ids[i] - 1;
     cmdGoal[k] = pos[i];
+    resyncPending[k] = false;
     holdPending[k] = true;  // hold once this servo stops (see holdUpdate)
     holdCheckAt[k] = t + 100;
     holdStable[k] = 0;
@@ -787,7 +788,10 @@ void FingersController::moveUntilLoadLimitHit(u8 IDN, u8 IDs[], s16 Pos[], u16 S
   restoreWorkTorque(IDN, IDs);
   writeGoals(IDN, IDs, Pos, Speed, Acc);
   for (u8 i = 0; i < IDN; i++)
-    if (IDs[i] >= 1 && IDs[i] <= SERVOS_SIZE) cmdGoal[IDs[i] - 1] = Pos[i];
+    if (IDs[i] >= 1 && IDs[i] <= SERVOS_SIZE) {
+      cmdGoal[IDs[i] - 1] = Pos[i];
+      resyncPending[IDs[i] - 1] = false;
+    }
   delay(100);
   unsigned long t1 = millis();
   const unsigned long TIMEOUT_MS = 6000;  // 6 second timeout
@@ -1069,6 +1073,26 @@ void FingersController::applyHoldTorque(u8 IDN, u8 IDs[]) {
 void FingersController::holdUpdate() {
   if ((long)(millis() - hold_next_check) < 0) return;
   hold_next_check = millis() + 20;
+  // Second resync: the servo sometimes ignores a goal written while its trajectory is still
+  // running (test 28/11: the setpoint stayed at the far goal, opening ~0.75 s late). When the
+  // old trajectory has finished (moving = 0), write the goal again, 1 step apart so the
+  // servo sees a change and plans a new trajectory back to the finger.
+  for (int k = 0; k < SERVOS_SIZE; k++) {
+    if (!resyncPending[k] || holdPending[k]) continue;
+    u8 id = k + 1;
+    int moving = st.ReadMove(id);
+    if (moving != 0) {
+      if (millis() - resyncAt[k] > 5000) resyncPending[k] = false;  // give up
+      continue;
+    }
+    resyncPending[k] = false;
+    u8 ids[1] = { id };
+    s16 p1[1] = { (s16)(resyncGoal[k] + 1) };
+    u16 v1[1] = { 3000 };
+    u8 a1[1] = { 0 };
+    writeGoals(1, ids, p1, v1, a1);
+    if (hold_log) SerialBT->printf("HOLDLOG %lu resync id %d goal %d\n", millis(), id, p1[0]);
+  }
   for (int k = 0; k < SERVOS_SIZE; k++) {
     if (!holdPending[k] || (long)(millis() - holdCheckAt[k]) < 0) continue;
     u8 id = k + 1;
@@ -1108,6 +1132,11 @@ void FingersController::holdUpdate() {
       u16 v1[1] = { 3000 };
       u8 a1[1] = { 0 };
       writeGoals(1, ids, p1, v1, a1);
+      if (moving != 0) {  // written while the trajectory runs: confirm when it has finished
+        resyncPending[k] = true;
+        resyncGoal[k] = g;
+        resyncAt[k] = millis();
+      }
     }
     if (hold_log)
       SerialBT->printf("HOLDLOG %lu hold id %d pos %d goal %d moving %d stable %d\n", millis(), id, pos, cmdGoal[k], moving, holdStable[k]);
