@@ -572,10 +572,15 @@ void FingersController::readPositions(u8 IDN, u8 IDs[], s16 positions[]) {
   st.syncReadPacketTx(IDs, IDN, SMS_STS_PRESENT_POSITION_L, 2);
 
   for (int i = 0; i < IDN; i++) {
+    // When a servo misses the sync read, its last valid position is returned (never the
+    // caller's uninitialised array, which ROSPOS turned into 0 or 100, e.g. on a servo power drop).
+    int c = (IDs[i] >= 1 && IDs[i] <= SERVOS_SIZE) ? IDs[i] - 1 : 0;
+    positions[i] = fbPos[c];
     u8 data[2];
     if (st.syncReadPacketRx(IDs[i], data) == 2) {
       // Use the built-in decoder!
       positions[i] = (s16)st.syncReadRxPacketToWrod(15);  // 15 = negative bit for position
+      fbPos[c] = positions[i];
     }
   }
 }
