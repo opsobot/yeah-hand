@@ -1215,11 +1215,12 @@ void FingersController::holdUpdate() {
       u16 v1[1] = { 3000 };
       u8 a1[1] = { 0 };
       writeGoals(1, ids, p1, v1, a1);
-      if (moving != 0) {  // written while the trajectory runs: confirm when it has finished
-        resyncPending[k] = true;
-        resyncGoal[k] = g;
-        resyncAt[k] = millis();
-      }
+      // Always confirmed by a second write once the trajectory has finished (moving = 0):
+      // test 29/11, the goal was ignored also when written with moving = 0 (middle finger
+      // moved ~20 deg = LEAD after the object was removed with STOPONHIT ON).
+      resyncPending[k] = true;
+      resyncGoal[k] = g;
+      resyncAt[k] = millis();
     }
     if (hold_log)
       SerialBT->printf("HOLDLOG %lu hold id %d pos %d goal %d moving %d stable %d\n", millis(), id, pos, cmdGoal[k], moving, holdStable[k]);
