@@ -420,14 +420,14 @@ int g_kSettleMs = 1000;  // wait after the servo is still, before reading the po
 // Still = the position of every selected servo changes by less than 2 steps over 500 ms
 // (a slow finger at low torque can report "not moving" before it has started), at most
 // 10 s; then wait the settle time. Runs the safety check every second.
-// ---------- Piano (service command PIANO [s] [period ms] [max %], smoothness test of 10 Hz streaming) ----------
+// ---------- Wave (service command WAVE [s] [period ms] [max %], smoothness test of 10 Hz streaming) ----------
 // For <seconds> (default 5) sends new targets to all fingers every 100 ms, exactly as a ROS
 // client at 10 Hz (fc.move: asynchronous, carrot, holding phase). Rolling wave like the
 // video of 29/11: every finger curls from open to <max> % (default 85) and back with a smooth
 // (raised cosine) profile, period <period> ms (default 1000); the wave runs from ring+little
 // to middle, index and thumb, a quarter period apart. Thumb rotation still at 50 %.
 // The hand opens at the end.
-void runPiano(int seconds, int periodMs, int maxPct) {
+void runWave(int seconds, int periodMs, int maxPct) {
   if (refuseIfNotCalibrated()) return;
   if (refuseIfHot(true)) return;
   FingersController::VectorIdx IDXs[5] = { FingersController::VectorIdx::Index, FingersController::VectorIdx::Middle,
@@ -438,7 +438,7 @@ void runPiano(int seconds, int periodMs, int maxPct) {
   const float T = periodMs / 1000.0f;
   u16 Speed[5] = { 3000, 3000, 3000, 3000, 3000 };
   u8 Acc[5] = { 0, 0, 0, 0, 0 };
-  g_out->printf("OK PIANO %d s at 10 Hz, period %d ms, max %d %%\n", seconds, periodMs, maxPct);
+  g_out->printf("OK WAVE %d s at 10 Hz, period %d ms, max %d %%\n", seconds, periodMs, maxPct);
   unsigned long t0 = millis(), nextCmd = t0, nextSafety = t0 + 1000;
   int sent = 0;
   bool fault = false;
@@ -470,7 +470,7 @@ void runPiano(int seconds, int periodMs, int maxPct) {
   u8 open[5] = { 0, 0, 0, 0, 50 };
   fc.move(5, IDXs, open, Speed, Acc);
   g_closurePercent = g_newClosurePercent = 0;
-  g_out->printf(fault ? "PIANO STOPPED: safety fault after %d commands\n" : "PIANO END: %d commands\n", sent);
+  g_out->printf(fault ? "WAVE STOPPED: safety fault after %d commands\n" : "WAVE END: %d commands\n", sent);
 }
 
 // ---------- Reversal latency sweep (service command SWEEP, diagnosis) ----------
@@ -899,19 +899,19 @@ bool processServiceCommand(const String &cmd) {
   } else if (parseOneArg(cmd, "LEAD ", 0, 2000, a)) {
     fc.setCarrotLead(a);
     g_out->printf("OK LEAD %d (until restart)\n", a);
-  } else if (cmd == "PIANO" || cmd.startsWith("PIANO ")) {
+  } else if (cmd == "WAVE" || cmd.startsWith("WAVE ")) {
     int sec = 5, per = 1000, mx = 85, consumed = 0;
-    int n = cmd == "PIANO" ? 0 : sscanf(cmd.c_str(), "PIANO %d %d %d%n", &sec, &per, &mx, &consumed);
+    int n = cmd == "WAVE" ? 0 : sscanf(cmd.c_str(), "WAVE %d %d %d%n", &sec, &per, &mx, &consumed);
     if (n > 0 && n < 3) {  // fewer arguments: parse again to check the whole line
       consumed = 0;
-      if (n == 1) sscanf(cmd.c_str(), "PIANO %d%n", &sec, &consumed);
-      else sscanf(cmd.c_str(), "PIANO %d %d%n", &sec, &per, &consumed);
+      if (n == 1) sscanf(cmd.c_str(), "WAVE %d%n", &sec, &consumed);
+      else sscanf(cmd.c_str(), "WAVE %d %d%n", &sec, &per, &consumed);
     }
-    if ((n > 0 && (size_t)consumed != cmd.length()) || (cmd != "PIANO" && n <= 0) || sec < 1 || sec > 60 || per < 300 ||
+    if ((n > 0 && (size_t)consumed != cmd.length()) || (cmd != "WAVE" && n <= 0) || sec < 1 || sec > 60 || per < 300 ||
         per > 3000 || mx < 10 || mx > 100) {
-      reply("ERR PIANO [seconds 1..60] [period ms 300..3000] [max % 10..100]");
+      reply("ERR WAVE [seconds 1..60] [period ms 300..3000] [max % 10..100]");
     } else {
-      runPiano(sec, per, mx);
+      runWave(sec, per, mx);
     }
   } else if (cmd == "SWEEP") {
     runSweep();
