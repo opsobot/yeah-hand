@@ -124,7 +124,7 @@ bool g_calibrated = false;  ///< false after every power-on: no motion until CAL
 bool g_telemetryBt = true;
 bool g_telemetryUsb = true;
 
-/// Main state: Control (grasps move), TendonInstall (INSTALL, runs once), Testing (TEST, does nothing), DoNothing. Only CONTROL and SERVICE OFF return to Control.
+/// Main state: Control (grasps move), TendonInstall (INSTALL, runs once), Testing (TEST, does nothing), DoNothing. CONTROL, SERVICE OFF and CALIBRATE return to Control.
 enum class FSM {
   Control,
   TendonInstall,
@@ -133,11 +133,12 @@ enum class FSM {
 };
 FSM gFsmState = FSM::Control;
 
-/// CALIBRATE: runs FingersController::calibrateHand(), marks the hand calibrated and (in FSM::Control) moves to the selected grasp's start pose. It does not change the state: after INSTALL or TEST send CONTROL.
+/// CALIBRATE: runs FingersController::calibrateHand(), marks the hand calibrated, returns to FSM::Control and moves to the selected grasp's start pose.
 void doCalibrate() {
   reply("OK CALIBRATE: calibrating, keep clear of the fingers");
   fc.calibrateHand();
   g_calibrated = true;
+  gFsmState = FSM::Control;  // back to control after INSTALL / TEST (decided 29/11)
   g_preparation = true;  // then move to the selected grasp's start position
   reply("OK CALIBRATED");
 }
@@ -744,7 +745,7 @@ bool processServiceCommand(const String &cmd) {
   } else if (cmd == "INSTALL") {
     gFsmState = FSM::TendonInstall;
     g_calibrated = false;  // tendons being (re)installed: the calibration is no longer valid
-    reply("OK INSTALL: after installing the tendons send CALIBRATE, then CONTROL");
+    reply("OK INSTALL: after installing the tendons send CALIBRATE");
   } else if (cmd == "TEST") {
     gFsmState = FSM::Testing;
     reply("OK TEST");
