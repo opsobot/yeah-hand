@@ -420,23 +420,25 @@ int g_kSettleMs = 1000;  // wait after the servo is still, before reading the po
 // Still = the position of every selected servo changes by less than 2 steps over 500 ms
 // (a slow finger at low torque can report "not moving" before it has started), at most
 // 10 s; then wait the settle time. Runs the safety check every second.
-// ---------- Piano (service command PIANO [s], smoothness test of 10 Hz streaming) ----------
+// ---------- Piano (service command PIANO [s] [period ms] [max %], smoothness test of 10 Hz streaming) ----------
 // For <seconds> (default 5) sends new targets to all fingers every 100 ms, exactly as a ROS
-// client at 10 Hz (fc.move: asynchronous, carrot, holding phase): thumb, index, middle and
-// ring+little "press keys" one after the other, a quarter period apart, between 15 % and 75 %
-// with a 0.8 s period; thumb rotation still at 50 %. The hand opens at the end.
-void runPiano(int seconds) {
+// client at 10 Hz (fc.move: asynchronous, carrot, holding phase). Rolling wave like the
+// video of 29/11: every finger curls from open to <max> % (default 85) and back with a smooth
+// (raised cosine) profile, period <period> ms (default 1000); the wave runs from ring+little
+// to middle, index and thumb, a quarter period apart. Thumb rotation still at 50 %.
+// The hand opens at the end.
+void runPiano(int seconds, int periodMs, int maxPct) {
   if (refuseIfNotCalibrated()) return;
   if (refuseIfHot(true)) return;
   FingersController::VectorIdx IDXs[5] = { FingersController::VectorIdx::Index, FingersController::VectorIdx::Middle,
                                             FingersController::VectorIdx::Ring, FingersController::VectorIdx::Thumb,
                                             FingersController::VectorIdx::ThumbRot };
-  // order of the "keys": thumb first, then index, middle, ring+little
-  const float phase[4] = { 0.25f, 0.50f, 0.75f, 0.0f };  // index, middle, ring, thumb
-  const float T = 0.8f, BASE = 15.0f, DEPTH = 60.0f;
+  // wave order: ring+little first, then middle, index, thumb
+  const float phase[4] = { 0.50f, 0.25f, 0.0f, 0.75f };  // index, middle, ring, thumb
+  const float T = periodMs / 1000.0f;
   u16 Speed[5] = { 3000, 3000, 3000, 3000, 3000 };
   u8 Acc[5] = { 0, 0, 0, 0, 0 };
-  g_out->printf("OK PIANO %d s at 10 Hz\n", seconds);
+  g_out->printf("OK PIANO %d s at 10 Hz, period %d ms, max %d %%\n", seconds, periodMs, maxPct);
   unsigned long t0 = millis(), nextCmd = t0, nextSafety = t0 + 1000;
   int sent = 0;
   bool fault = false;
@@ -447,8 +449,8 @@ void runPiano(int seconds) {
       float t = (now - t0) / 1000.0f;
       u8 f[5];
       for (int i = 0; i < 4; i++) {
-        float x = sinf(2.0f * PI * (t / T - phase[i]));
-        f[i] = (u8)(BASE + DEPTH * (x > 0 ? x : 0));
+        float c = 0.5f * (1.0f - cosf(2.0f * PI * (t / T - phase[i])));  // 0 open .. 1 curled
+        f[i] = (u8)(maxPct * c);
       }
       f[4] = 50;
       fc.move(5, IDXs, f, Speed, Acc);
@@ -897,10 +899,20 @@ bool processServiceCommand(const String &cmd) {
   } else if (parseOneArg(cmd, "LEAD ", 0, 2000, a)) {
     fc.setCarrotLead(a);
     g_out->printf("OK LEAD %d (until restart)\n", a);
-  } else if (cmd == "PIANO") {
-    runPiano(5);
-  } else if (parseOneArg(cmd, "PIANO ", 1, 60, a)) {
-    runPiano(a);
+  } else if (cmd == "PIANO" || cmd.startsWith("PIANO ")) {
+    int sec = 5, per = 1000, mx = 85, consumed = 0;
+    int n = cmd == "PIANO" ? 0 : sscanf(cmd.c_str(), "PIANO %d %d %d%n", &sec, &per, &mx, &consumed);
+    if (n > 0 && n < 3) {  // fewer arguments: parse again to check the whole line
+      consumed = 0;
+      if (n == 1) sscanf(cmd.c_str(), "PIANO %d%n", &sec, &consumed);
+      else sscanf(cmd.c_str(), "PIANO %d %d%n", &sec, &per, &consumed);
+    }
+    if ((n > 0 && (size_t)consumed != cmd.length()) || (cmd != "PIANO" && n <= 0) || sec < 1 || sec > 60 || per < 300 ||
+        per > 3000 || mx < 10 || mx > 100) {
+      reply("ERR PIANO [seconds 1..60] [period ms 300..3000] [max % 10..100]");
+    } else {
+      runPiano(sec, per, mx);
+    }
   } else if (cmd == "SWEEP") {
     runSweep();
   } else if (cmd == "SWEEP SHOW") {
