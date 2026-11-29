@@ -1133,7 +1133,9 @@ void FingersController::holdUpdate() {
   }
   // Follow (STOPONHIT OFF): a finger holding an object short of its goal that moves more than
   // 30 steps towards the goal (the object yields or is removed) gets the carrot again, up to
-  // the commanded goal and never beyond, still with the hold torque (gentle closing).
+  // the commanded goal and never beyond, with the working torque (test 29/11: at HOLD_LOAD an
+  // empty finger stopped half way, the TPU joints push back more as they close); back to the
+  // hold torque when it reaches the goal or stops on something.
   for (int k = 0; k < SERVOS_SIZE; k++) {
     if (!following[k] || holdPending[k] || carrying[k]) continue;
     u8 id = k + 1;
@@ -1151,6 +1153,7 @@ void FingersController::holdUpdate() {
     }
     carrotGoal[k] = next;
     u8 ids[1] = { id };
+    restoreWorkTorque(1, ids);
     s16 p1[1] = { (s16)next };
     u16 v1[1] = { carrySpeed[k] ? carrySpeed[k] : (u16)2000 };
     u8 a1[1] = { carryAcc[k] };

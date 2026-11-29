@@ -155,7 +155,7 @@ Directions and positions differ for left and right hands (`LS_` / `RS_` arrays).
   position, the finger stays still if the object is removed (hand-over, fragile objects,
   precise posture). OFF: goal 100 steps beyond it, the finger keeps pushing with HOLD_LOAD;
   if it then moves on more than 30 steps (the object yields, slips or is removed) the carrot
-  starts again up to the commanded goal, never beyond, still with HOLD_LOAD (soft objects,
+  starts again up to the commanded goal, never beyond, with the working torque, then HOLD_LOAD again (soft objects,
   re-grasp, empty-grasp detection).
 
 ## Safety (FingersController::safetyFeature(), every second)
