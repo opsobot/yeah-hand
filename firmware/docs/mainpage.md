@@ -152,9 +152,11 @@ Directions and positions differ for left and right hands (`LS_` / `RS_` arrays).
 - **`STOPONHIT ON|OFF`** (stored in NVS, default OFF). When a finger gets its hold short of
   its goal (on an object), its goal is brought back to it, so the servo's internal setpoint
   returns to the finger and the next command is followed at once. ON: goal = reached
-  position, the finger stays still if the object is removed. OFF: goal 100 steps (~9 deg)
-  beyond it, the finger keeps pushing with HOLD_LOAD and closes at most 100 steps more if the
-  object is removed.
+  position, the finger stays still if the object is removed (hand-over, fragile objects,
+  precise posture). OFF: goal 100 steps beyond it, the finger keeps pushing with HOLD_LOAD;
+  if it then moves on more than 30 steps (the object yields, slips or is removed) the carrot
+  starts again up to the commanded goal, never beyond, still with HOLD_LOAD (soft objects,
+  re-grasp, empty-grasp detection).
 
 ## Safety (FingersController::safetyFeature(), every second)
 

@@ -411,6 +411,8 @@ private:
   u16 carrySpeed[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
   u8 carryAcc[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
   int carrot_lead = 250;  // steps ahead of the finger (LEAD command, 0 = off)
+  bool following[SERVOS_SIZE] = { false, false, false, false, false };  // OFF: holding short of the goal, follow if it moves on
+  s16 followFrom[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };                       // position when the hold started
   bool resyncPending[SERVOS_SIZE] = { false, false, false, false, false };  // goal to write again when moving = 0
   s16 resyncGoal[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
   unsigned long resyncAt[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };

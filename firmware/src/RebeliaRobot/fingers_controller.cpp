@@ -790,6 +790,7 @@ void FingersController::move(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[])
     int k = ids[i] - 1;
     cmdGoal[k] = pos[i];
     resyncPending[k] = false;
+    following[k] = false;
     holdPending[k] = true;  // hold once this servo stops (see holdUpdate)
     holdCheckAt[k] = t + 100;
     holdStable[k] = 0;
@@ -806,6 +807,7 @@ void FingersController::moveUntilLoadLimitHit(u8 IDN, u8 IDs[], s16 Pos[], u16 S
     if (IDs[i] >= 1 && IDs[i] <= SERVOS_SIZE) {
       cmdGoal[IDs[i] - 1] = Pos[i];
       resyncPending[IDs[i] - 1] = false;
+      following[IDs[i] - 1] = false;
     }
   delay(100);
   unsigned long t1 = millis();
@@ -1129,6 +1131,38 @@ void FingersController::holdUpdate() {
     writeGoals(1, ids, p1, v1, a1);
     if (hold_log) SerialBT->printf("HOLDLOG %lu resync id %d goal %d\n", millis(), id, p1[0]);
   }
+  // Follow (STOPONHIT OFF): a finger holding an object short of its goal that moves more than
+  // 30 steps towards the goal (the object yields or is removed) gets the carrot again, up to
+  // the commanded goal and never beyond, still with the hold torque (gentle closing).
+  for (int k = 0; k < SERVOS_SIZE; k++) {
+    if (!following[k] || holdPending[k] || carrying[k]) continue;
+    u8 id = k + 1;
+    int p = st.ReadPos(id);
+    if (p < 0) continue;
+    int dir = cmdGoal[k] > followFrom[k] ? 1 : -1;
+    if ((p - followFrom[k]) * dir <= 30) continue;
+    following[k] = false;
+    resyncPending[k] = false;
+    int next = p + dir * carrot_lead;
+    if ((cmdGoal[k] - next) * dir <= 0) {
+      next = cmdGoal[k];
+    } else {
+      carrying[k] = true;
+    }
+    carrotGoal[k] = next;
+    u8 ids[1] = { id };
+    s16 p1[1] = { (s16)next };
+    u16 v1[1] = { carrySpeed[k] ? carrySpeed[k] : (u16)2000 };
+    u8 a1[1] = { carryAcc[k] };
+    writeGoals(1, ids, p1, v1, a1);
+    holdPending[k] = true;  // hold again when it stops (new object) or reaches the goal
+    holdCheckAt[k] = millis() + 100;
+    holdStable[k] = 0;
+    holdLastPos[k] = -1;
+    moveStartPos[k] = p;
+    moveStartMs[k] = millis();
+    if (hold_log) SerialBT->printf("HOLDLOG %lu follow id %d pos %d goal %d\n", millis(), id, p, cmdGoal[k]);
+  }
   for (int k = 0; k < SERVOS_SIZE; k++) {
     if (!holdPending[k] || (long)(millis() - holdCheckAt[k]) < 0) continue;
     u8 id = k + 1;
@@ -1161,12 +1195,19 @@ void FingersController::holdUpdate() {
     // Bring the goal back to the finger so the setpoint returns there during the hold and the
     // next command is followed at once (test 28/11: otherwise the finger was dragged the old
     // way for up to 0.8 s). STOPONHIT ON: goal = reached position. OFF: 100 steps beyond it,
-    // so the finger keeps pushing (with HOLD_LOAD) and closes at most 100 steps (~9 deg) more
-    // if the object is removed.
+    // so the finger keeps pushing (with HOLD_LOAD); if the object yields or is removed the
+    // finger is followed (see "Follow" above) up to the commanded goal, never beyond.
     int toGoal = cmdGoal[k] - pos;
+    following[k] = false;
     if (abs(toGoal) > 8) {
       int g = pos;
-      if (!stop_on_load_hit) g = abs(toGoal) > 100 ? pos + (toGoal > 0 ? 100 : -100) : cmdGoal[k];
+      if (!stop_on_load_hit) {
+        g = abs(toGoal) > 100 ? pos + (toGoal > 0 ? 100 : -100) : cmdGoal[k];
+        if (abs(toGoal) > 100) {
+          following[k] = true;
+          followFrom[k] = pos;
+        }
+      }
       s16 p1[1] = { (s16)g };
       u16 v1[1] = { 3000 };
       u8 a1[1] = { 0 };
