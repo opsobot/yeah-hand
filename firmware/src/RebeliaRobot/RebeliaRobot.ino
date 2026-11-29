@@ -420,6 +420,57 @@ int g_kSettleMs = 1000;  // wait after the servo is still, before reading the po
 // Still = the position of every selected servo changes by less than 2 steps over 500 ms
 // (a slow finger at low torque can report "not moving" before it has started), at most
 // 10 s; then wait the settle time. Runs the safety check every second.
+// ---------- Piano (service command PIANO [s], smoothness test of 10 Hz streaming) ----------
+// For <seconds> (default 5) sends new targets to all fingers every 100 ms, exactly as a ROS
+// client at 10 Hz (fc.move: asynchronous, carrot, holding phase): thumb, index, middle and
+// ring+little "press keys" one after the other, a quarter period apart, between 15 % and 75 %
+// with a 0.8 s period; thumb rotation still at 50 %. The hand opens at the end.
+void runPiano(int seconds) {
+  if (refuseIfNotCalibrated()) return;
+  if (refuseIfHot(true)) return;
+  FingersController::VectorIdx IDXs[5] = { FingersController::VectorIdx::Index, FingersController::VectorIdx::Middle,
+                                            FingersController::VectorIdx::Ring, FingersController::VectorIdx::Thumb,
+                                            FingersController::VectorIdx::ThumbRot };
+  // order of the "keys": thumb first, then index, middle, ring+little
+  const float phase[4] = { 0.25f, 0.50f, 0.75f, 0.0f };  // index, middle, ring, thumb
+  const float T = 0.8f, BASE = 15.0f, DEPTH = 60.0f;
+  u16 Speed[5] = { 3000, 3000, 3000, 3000, 3000 };
+  u8 Acc[5] = { 0, 0, 0, 0, 0 };
+  g_out->printf("OK PIANO %d s at 10 Hz\n", seconds);
+  unsigned long t0 = millis(), nextCmd = t0, nextSafety = t0 + 1000;
+  int sent = 0;
+  bool fault = false;
+  while (millis() - t0 < (unsigned long)seconds * 1000UL) {
+    unsigned long now = millis();
+    if ((long)(now - nextCmd) >= 0) {
+      nextCmd += 100;
+      float t = (now - t0) / 1000.0f;
+      u8 f[5];
+      for (int i = 0; i < 4; i++) {
+        float x = sinf(2.0f * PI * (t / T - phase[i]));
+        f[i] = (u8)(BASE + DEPTH * (x > 0 ? x : 0));
+      }
+      f[4] = 50;
+      fc.move(5, IDXs, f, Speed, Acc);
+      sent++;
+    }
+    fc.holdUpdate();
+    if ((long)(now - nextSafety) >= 0) {
+      nextSafety += 1000;
+      fc.safetyFeature();
+      if (fc.anySafetyTripped()) {
+        fault = true;
+        break;
+      }
+    }
+    delay(2);
+  }
+  u8 open[5] = { 0, 0, 0, 0, 50 };
+  fc.move(5, IDXs, open, Speed, Acc);
+  g_closurePercent = g_newClosurePercent = 0;
+  g_out->printf(fault ? "PIANO STOPPED: safety fault after %d commands\n" : "PIANO END: %d commands\n", sent);
+}
+
 // ---------- Reversal latency sweep (service command SWEEP, diagnosis) ----------
 // With an object in the hand, for every speed/acceleration pair: close the 4 flexion servos
 // on the object at full torque (no hold), wait 2 s (the servo's internal setpoint reaches the
@@ -846,6 +897,10 @@ bool processServiceCommand(const String &cmd) {
   } else if (parseOneArg(cmd, "LEAD ", 0, 2000, a)) {
     fc.setCarrotLead(a);
     g_out->printf("OK LEAD %d (until restart)\n", a);
+  } else if (cmd == "PIANO") {
+    runPiano(5);
+  } else if (parseOneArg(cmd, "PIANO ", 1, 60, a)) {
+    runPiano(a);
   } else if (cmd == "SWEEP") {
     runSweep();
   } else if (cmd == "SWEEP SHOW") {
