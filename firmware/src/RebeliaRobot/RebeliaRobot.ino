@@ -1012,6 +1012,7 @@ void processStringCmd(const String &cmd, HandSecurity::Session &session) {
     return;
   }
   if (cmd == "CONTROL") {
+    if (refuseIfNotCalibrated()) return;  // e.g. after INSTALL: calibrate first
     gFsmState = FSM::Control;
     reply("OK CONTROL");
     return;
