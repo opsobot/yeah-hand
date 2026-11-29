@@ -235,8 +235,8 @@ public:
   const int RANGE_MIN = 0;
   const int RANGE_MAX = 1;
   int MOTORS_POS_RANGE[5][2] = { { 2048, 2048 }, { 2048, 2048 }, { 2048, 2048 }, { 2048, 2048 }, { 2048, 2048 } };
-  int LS_MOTORS_POS_TENDON_INSTALLATION[4] = { 512, 512, 512, 512 };
-  int RS_MOTORS_POS_TENDON_INSTALLATION[4] = { 3583, 3583, 3583, 3583 };
+  int LS_MOTORS_POS_TENDON_INSTALLATION[5] = { 512, 512, 512, 512, 1679 };
+  int RS_MOTORS_POS_TENDON_INSTALLATION[5] = { 3583, 3583, 3583, 3583, 2417 };
 
   // Positions
   // Factor convention: 0:Open 100:Closed
