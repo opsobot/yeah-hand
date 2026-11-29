@@ -93,7 +93,7 @@ void FingersController::tendonInstallation() {
   // fingers after the first one would not move.
   u8 allIDs[SERVOS_SIZE] = { INDEX_ID, MIDDLE_ID, RING_ID, THUMB_ID, THUMB_R_ID };
   setMaxTorque(SERVOS_SIZE, allIDs, (u16[]){ (u16)limits.MAX_LOAD, (u16)limits.MAX_LOAD, (u16)limits.MAX_LOAD, (u16)limits.TF_MAX_LOAD, 200 });
-  for (int IDX = VectorIdx::Index; IDX <= VectorIdx::Thumb; IDX++) {
+  for (int IDX = VectorIdx::Index; IDX <= VectorIdx::ThumbRot; IDX++) {
     int ID = getMotorIdByVectorIndex((VectorIdx)IDX);
     switch (hand_side) {
       case HandSide::LeftSide:
@@ -104,13 +104,6 @@ void FingersController::tendonInstallation() {
         break;
     }
   }
-
-  // Thumb rotation to about factor 20 (2417 on R, mirrored 4096 - 2417 = 1679 on L): positions,
-  // not factors, because INSTALL runs before the calibration.
-  moveUntilLoadLimitHit(THUMB_R_ID,
-                        hand_side == HandSide::LeftSide ? LS_MOTORS_POS_TENDON_INSTALLATION[VectorIdx::ThumbRot]
-                                                        : RS_MOTORS_POS_TENDON_INSTALLATION[VectorIdx::ThumbRot],
-                        2000, 50);
 
   // Keep the working torque while the tendons are installed (no holding phase):
   // the fingers must not yield when the tendons are tensioned.
