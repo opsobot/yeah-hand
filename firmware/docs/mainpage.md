@@ -185,7 +185,7 @@ Directions and positions differ for left and right hands (`LS_` / `RS_` arrays).
 
 | Command | Function | Notes |
 |---|---|---|
-| `INSTALL` | tendonInstallation() | flexion servos to the tendon position, torque kept |
+| `INSTALL` | tendonInstallation() | flexion servos to the tendon position, torque kept; the hand becomes NOT CALIBRATED (then `CALIBRATE`, `CONTROL`) |
 | `CALIBRATE` | doCalibrate() | also allowed outside service mode; does not leave INSTALL/TEST (send `CONTROL`) |
 | `SETCENTER <id>` | setCenterOfRange() | servo EEPROM offset |
 | `SUPPLY [<preset>]` | printPowerPresets() / savePowerPreset() | restarts to apply |

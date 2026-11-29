@@ -743,7 +743,8 @@ bool processServiceCommand(const String &cmd) {
     reply("OK SERVICE OFF");
   } else if (cmd == "INSTALL") {
     gFsmState = FSM::TendonInstall;
-    reply("OK INSTALL");
+    g_calibrated = false;  // tendons being (re)installed: the calibration is no longer valid
+    reply("OK INSTALL: after installing the tendons send CALIBRATE, then CONTROL");
   } else if (cmd == "TEST") {
     gFsmState = FSM::Testing;
     reply("OK TEST");
