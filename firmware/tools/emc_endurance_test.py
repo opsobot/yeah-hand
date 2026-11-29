@@ -47,7 +47,7 @@ class Hand:
         self.calibrated_now = False
         try:
             self.close()
-            self.ser = serial.Serial(self.port_name, 115200, timeout=0.1)
+            self.ser = serial.Serial(self.port_name, 921600, timeout=0.1)  # baud used on USB, ignored on Bluetooth
             time.sleep(1.0)
             self.ser.reset_input_buffer()
             self.ser.write(f"AUTH {self.password}\n".encode("ascii"))

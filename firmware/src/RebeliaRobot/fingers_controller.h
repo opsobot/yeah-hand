@@ -161,6 +161,14 @@ public:
   int readCurrent(const u8 ID);
   /// Pings a servo and prints the result (debug).
   void pingTest(const u8 ID);
+  /// SWEEP diagnosis: raw goal write (no hold logic, no verification).
+  void rawGoals(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[]) { st.SyncWritePosEx(IDs, IDN, Pos, Speed, Acc); }
+  /// Forget the commanded goals (the next move() writes every servo).
+  void forgetGoals() {
+    for (int i = 0; i < SERVOS_SIZE; i++) cmdGoal[i] = -1;
+  }
+  /// One register byte of a servo (REGS diagnosis); -1 on error.
+  int readRegByte(const u8 ID, const u8 addr) { return st.readByte(ID, addr); }
   /// Torque limit register (48) of a servo, 0..1000; -1 on error.
   int readMaxTorque(const u8 ID);
   // ROS feedback
@@ -203,12 +211,12 @@ public:
   void setCurPosAsTarget(u8 IDN, u8 IDs[]);
   /// True when no servo of the list reports "moving".
   bool stalled(u8 IDN, u8 IDs[]);
-  /// Blocking move: restores the working torque, sends the goals, waits until all servos stop (target reached or torque limit hit, max 6 s), then goal = present position and hold torque. Used by ROS, FI..RT, MOVE, CALIBRATE, INSTALL, prepareGrasp.
+  /// Blocking move: restores the working torque, sends the goals, waits until all listed servos stop (target reached or torque limit hit, max 6 s), then goal = present position and hold torque on those servos. Used by FI..RT, MOVE, CALIBRATE, INSTALL, prepareGrasp.
   void moveUntilLoadLimitHit(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[]);
   void moveUntilLoadLimitHit(u8 ID, s16 pos, u16 speed, u8 acc);
   void moveUntilLoadLimitHit(VectorIdx idx, const int factor, u16 speed, u8 acc);
   void moveUntilLoadLimitHit(u8 IDN, VectorIdx IDXs[], const u8 Factor[], u16 Speed[], u8 Acc[]);
-  /// Non-blocking move: restores the working torque, sends the goals and arms the holding phase (holdUpdate()). The servos keep pushing towards the goal. Used by grasp().
+  /// Non-blocking move: servos whose goal equals the last commanded goal are left untouched (a repeated command does not raise the torque again); the others get the working torque, the new goal and the holding check (holdUpdate()). Used by grasp(), ROS, KTEST.
   void move(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[]);
   void move(u8 IDN, VectorIdx IDXs[], const u8 Factor[], u16 Speed[], u8 Acc[]);
 
@@ -227,8 +235,8 @@ public:
   const int RANGE_MIN = 0;
   const int RANGE_MAX = 1;
   int MOTORS_POS_RANGE[5][2] = { { 2048, 2048 }, { 2048, 2048 }, { 2048, 2048 }, { 2048, 2048 }, { 2048, 2048 } };
-  int LS_MOTORS_POS_TENDON_INSTALLATION[4] = { 512, 512, 512, 512 };
-  int RS_MOTORS_POS_TENDON_INSTALLATION[4] = { 3583, 3583, 3583, 3583 };
+  int LS_MOTORS_POS_TENDON_INSTALLATION[5] = { 512, 512, 512, 512, 1679 };
+  int RS_MOTORS_POS_TENDON_INSTALLATION[5] = { 3583, 3583, 3583, 3583, 2417 };
 
   // Positions
   // Factor convention: 0:Open 100:Closed
@@ -318,16 +326,36 @@ public:
   /// Called every second: reads current, load and temperature of each servo; WARN HOT / INFO COOL on the median temperature; cuts the torque on OVER_CURRENT, OVER_LOAD or OVER_TEMP and re-enables it when the fault is gone.
   void safetyFeature();
 
-  /// Holding phase: when the fingers stop moving after a movement, the torque limit of
-  /// every servo drops to HOLD_LOAD (if lower than its working torque); it is restored
-  /// before the next movement. Call holdUpdate() from the main loop.
+  /// Holding phase, per servo: after an asynchronous movement (move()), each servo drops to
+  /// HOLD_LOAD as soon as IT has finished (target reached or stopped by the torque limit),
+  /// independently of the other fingers; the working torque is restored before its next
+  /// movement. With stopOnLoadHit the goal is also moved to the reached position. Call
+  /// holdUpdate() from the main loop.
   void holdUpdate();
-  bool holding() const { return hold_active; }
-  /// Start the holding check now (the hold is applied when all fingers are still).
-  void requestHold() {
-    hold_pending = true;
-    hold_check_at = millis();
+  /// True if at least one servo is in the holding phase.
+  bool holding() const {
+    for (int i = 0; i < SERVOS_SIZE; i++)
+      if (holdActive[i]) return true;
+    return false;
   }
+  /// Start the holding check of every servo now.
+  void requestHold() {
+    for (int i = 0; i < SERVOS_SIZE; i++) {
+      holdPending[i] = true;
+      holdCheckAt[i] = millis();
+      holdStable[i] = 0;
+    }
+  }
+  /// stopOnLoadHit true: when a servo enters the holding phase its goal becomes the reached
+  /// position, so it stays still if the object is removed. False (default): it keeps pushing
+  /// towards the commanded goal with HOLD_LOAD and closes further if the object is removed.
+  void setStopOnLoadHit(bool on) { stop_on_load_hit = on; }
+  /// HOLDLOG ON|OFF (service, until restart): print every move, restore and hold per servo.
+  void setHoldLog(bool on) { hold_log = on; }
+  /// LEAD <steps> (service, until restart): carrot distance ahead of the finger, 0 = off.
+  void setCarrotLead(int steps) { carrot_lead = steps; }
+  int carrotLead() const { return carrot_lead; }
+  bool stopOnLoadHit() const { return stop_on_load_hit; }
   bool anySafetyTripped() const {
     for (int i = 0; i < SERVOS_SIZE; i++)
       if (safetyTripped[i]) return true;
@@ -373,13 +401,36 @@ private:
   // Holding phase state
   /// Working torque per servo id (1..5), set by setMaxTorque(); 0 until CALIBRATE or INSTALL.
   u16 work_torque[SERVOS_SIZE + 1] = { 0, 0, 0, 0, 0, 0 };  // working torque per servo id (1..5)
-  bool hold_pending = false;    // a movement was started, hold when it stops
-  bool hold_active = false;     // hold torque applied
-  unsigned long hold_check_at = 0;
-  /// Raw sync write of torque limit registers, no preset cap, torque stays on.
+  bool holdPending[SERVOS_SIZE] = { false, false, false, false, false };  // moving, hold when it stops (index = id - 1)
+  bool holdActive[SERVOS_SIZE] = { false, false, false, false, false };   // hold torque applied
+  unsigned long holdCheckAt[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };             // first check (300 ms after the start)
+  uint8_t holdStable[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };                    // consecutive checks without movement
+  s16 holdLastPos[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
+  bool carrying[SERVOS_SIZE] = { false, false, false, false, false };  // carrot running (goal ahead of the finger)
+  s16 carrotGoal[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
+  u16 carrySpeed[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
+  u8 carryAcc[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
+  int carrot_lead = 250;  // steps ahead of the finger (LEAD command, 0 = off)
+  bool resyncPending[SERVOS_SIZE] = { false, false, false, false, false };  // goal to write again when moving = 0
+  s16 resyncGoal[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
+  unsigned long resyncAt[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
+  s16 cmdGoal[SERVOS_SIZE] = { -1, -1, -1, -1, -1 };                      // last commanded goal (not the reached position)
+  unsigned long hold_next_check = 0;
+  bool stop_on_load_hit = false;
+  bool hold_log = false;
+  /// Before a move: records start position, direction and time of each servo (hold check).
+  void noteMoveStart(u8 IDN, u8 IDs[], s16 Pos[]);
+  int8_t pushDir[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };
+  s16 moveStartPos[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };          // position when the last move started
+  unsigned long moveStartMs[SERVOS_SIZE] = { 0, 0, 0, 0, 0 };  // direction of the last move per servo (+1, -1, 0)
+  /// Reads a 2-byte register back and writes it again to that servo if it differs (max 3 times).
+  void verifyWord(u8 id, u8 addr, u16 value);
+  /// Goal positions by sync write, each one read back and written again if lost.
+  void writeGoals(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[]);
+  /// Raw sync write of torque limit registers (read back and rewritten if lost), no preset cap, torque stays on.
   void writeTorqueLimits(u8 IDN, u8 IDs[], const u16 torque[]);  // no torque off/on
-  /// Before a movement: if the hold torque is active, writes back work_torque to all 5 servos.
+  /// Before a movement: writes back work_torque to the listed servos that are in the holding phase.
   void restoreWorkTorque(u8 IDN, u8 IDs[]);
-  /// Lowers all 5 servos to HOLD_LOAD (never above their working torque) and marks the hold active.
-  void applyHoldTorque();
+  /// Lowers the listed servos to HOLD_LOAD (never above their working torque) and marks them holding.
+  void applyHoldTorque(u8 IDN, u8 IDs[]);
 };

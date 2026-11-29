@@ -79,15 +79,16 @@ once, only the last is executed.
 | session.authenticated | HandSecurity::Session | per channel, after `AUTH`; reset by `LOGOUT` or link loss |
 | `g_calibrated` | .ino | false after power-on; every motion command is refused until `CALIBRATE` |
 | `g_serviceMode` | .ino | `SERVICE ON` / `SERVICE OFF`; reset by a Bluetooth link loss |
-| `gFsmState` | .ino | `Control`: grasps and closures run. `TendonInstall`: INSTALL runs once, then `DoNothing`. `Testing`: TEST, does nothing. Only `CONTROL` and `SERVICE OFF` return to `Control` (deliberately not `CALIBRATE`: after INSTALL or TEST the hand moves only after `CONTROL`) |
+| `gFsmState` | .ino | `Control`: grasps and closures run. `TendonInstall`: INSTALL runs once, then `DoNothing`. `Testing`: TEST, does nothing. `CONTROL` (only when calibrated), `SERVICE OFF` and `CALIBRATE` return to `Control` |
 
 ## Two kinds of movement
 
 | | FingersController::moveUntilLoadLimitHit() | FingersController::move() |
 |---|---|---|
 | Blocking | yes (until stopped, max 6 s) | no |
-| At the end | goal = present position, hold torque at once | holding phase armed, applied by holdUpdate() when all fingers stop |
-| Used by | ROS, FI..RT, MOVE, CALIBRATE, INSTALL, prepareGrasp(), CYCLE on one servo | grasp() (closure 0..100 of a grasp), KTEST |
+| At the end | goal = present position, hold torque at once | per servo: holdUpdate() applies the hold torque as soon as that servo has finished; with `STOPONHIT ON` its goal also becomes the reached position |
+| Used by | FI..RT, MOVE, CALIBRATE, INSTALL, prepareGrasp(), CYCLE on one servo | ROS, grasp() (closure 0..100 of a grasp), KTEST |
+| Repeated identical command | executed again | ignored for the servos whose goal did not change (ROS streamed at a fixed rate does not keep the working torque on) |
 
 "Stopped" = no servo reports the *moving* flag: the target was reached or the torque limit
 was hit on an object.
@@ -132,9 +133,28 @@ Directions and positions differ for left and right hands (`LS_` / `RS_` arrays).
 - **Working torque**: setMaxTorque() writes the limit capped by the preset and remembers it
   in `work_torque[]`. Written live, with the torque on (switching the torque off and on would
   move the goal to the present position and the finger would stop pushing).
-- **Holding phase**: when a movement has finished, every servo drops to `HOLD_LOAD` (80) to
-  limit heat; restoreWorkTorque() puts the working torque back before the next movement.
-  `HOLD <n>` changes it until restart (tests).
+- **Holding phase**, per servo: when a servo has finished its movement (on its goal, or its
+  internal setpoint has reached the goal: the servo's *moving* flag is 0, which on an object
+  happens when the setpoint, not the finger, arrives) it drops to
+  `HOLD_LOAD` (80) to limit heat, independently of the other fingers; restoreWorkTorque()
+  puts the working torque back before its next movement. `HOLD <n>` changes it until restart
+  (tests).
+- **Carrot** (grasps and ROS): the servo never gets the far goal directly. Its goal is kept
+  at most `LEAD` steps (default 250, ~22 deg) ahead of the finger and moved forward every
+  20 ms. The servo's internal setpoint runs ahead of the finger at the commanded speed and,
+  on an object, would otherwise run on to the far goal: a following opposite command then
+  waited for it to come back (up to ~0.8 s, test 28/11). With the carrot it is at most `LEAD`
+  beyond the finger. `LEAD <steps>` (service, until restart) changes it; 100 makes free
+  closing slow, 0 turns it off.
+- A finger is taken as **blocked on an object** when it is still for ~60 ms after moving at
+  least 20 steps towards its goal (checked every 20 ms); its goal is then brought back to it
+  and it gets the hold torque.
+- **`STOPONHIT ON|OFF`** (stored in NVS, default OFF). When a finger gets its hold short of
+  its goal (on an object), its goal is brought back to it, so the servo's internal setpoint
+  returns to the finger and the next command is followed at once. ON: goal = reached
+  position, the finger stays still if the object is removed. OFF: goal 100 steps (~9 deg)
+  beyond it, the finger keeps pushing with HOLD_LOAD and closes at most 100 steps more if the
+  object is removed.
 
 ## Safety (FingersController::safetyFeature(), every second)
 
@@ -165,8 +185,8 @@ Directions and positions differ for left and right hands (`LS_` / `RS_` arrays).
 
 | Command | Function | Notes |
 |---|---|---|
-| `INSTALL` | tendonInstallation() | flexion servos to the tendon position, torque kept |
-| `CALIBRATE` | doCalibrate() | also allowed outside service mode; does not leave INSTALL/TEST (send `CONTROL`) |
+| `INSTALL` | tendonInstallation() | flexion servos to the tendon position, torque kept; the hand becomes NOT CALIBRATED (then `CALIBRATE`) |
+| `CALIBRATE` | doCalibrate() | also allowed outside service mode; returns to Control |
 | `SETCENTER <id>` | setCenterOfRange() | servo EEPROM offset |
 | `SUPPLY [<preset>]` | printPowerPresets() / savePowerPreset() | restarts to apply |
 | `SETPINCH <-40..40>` | setPinchOffset() | until restart |
@@ -180,7 +200,7 @@ Directions and positions differ for left and right hands (`LS_` / `RS_` arrays).
 | `SERVICE OFF` | — | back to Control |
 
 Normal commands: `CALIBRATE`, `TELEMETRY ON|OFF`, `POWER|BAR|MONKEY|PINCH1|PINCH2`, `0..100`,
-`ROS a b c d e`, `FI|FM|FR|FT|RT <0..100>`, `INFO <id>`, `POS`, `CONTROL`, `HELP`, `LOGOUT`,
+`ROS a b c d e`, `FI|FM|FR|FT|RT <0..100>`, `INFO <id>`, `POS`, `STOPONHIT [ON|OFF]`, `CONTROL`, `HELP`, `LOGOUT`,
 `SETPASS <old> <new>`, `PAIRING`, `UNPAIR ALL`, `SERVICE ON`.
 
 ## Data kept in flash (NVS)
@@ -188,7 +208,7 @@ Normal commands: `CALIBRATE`, `TELEMETRY ON|OFF`, `POWER|BAR|MONKEY|PINCH1|PINCH
 | Namespace | Content |
 |---|---|
 | `yhsec` | password, serial, model (L/R) |
-| `yhcfg` | power preset |
+| `yhcfg` | power preset, STOPONHIT |
 | `yhcycle` | last CYCLE log |
 | `yhtlog` | last TLOG record |
 

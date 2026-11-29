@@ -92,9 +92,8 @@ void FingersController::tendonInstallation() {
   // holding phase (restore before each move) would write a torque limit of 0, so the
   // fingers after the first one would not move.
   u8 allIDs[SERVOS_SIZE] = { INDEX_ID, MIDDLE_ID, RING_ID, THUMB_ID, THUMB_R_ID };
-  hold_active = false;
   setMaxTorque(SERVOS_SIZE, allIDs, (u16[]){ (u16)limits.MAX_LOAD, (u16)limits.MAX_LOAD, (u16)limits.MAX_LOAD, (u16)limits.TF_MAX_LOAD, 200 });
-  for (int IDX = VectorIdx::Index; IDX <= VectorIdx::Thumb; IDX++) {
+  for (int IDX = VectorIdx::Index; IDX <= VectorIdx::ThumbRot; IDX++) {
     int ID = getMotorIdByVectorIndex((VectorIdx)IDX);
     switch (hand_side) {
       case HandSide::LeftSide:
@@ -105,6 +104,7 @@ void FingersController::tendonInstallation() {
         break;
     }
   }
+
   // Keep the working torque while the tendons are installed (no holding phase):
   // the fingers must not yield when the tendons are tensioned.
   restoreWorkTorque(SERVOS_SIZE, allIDs);
@@ -403,7 +403,7 @@ void FingersController::grasp(const GraspType graspType, const int graspFactor) 
   u8 IDs[IDN] = { INDEX_ID, MIDDLE_ID, RING_ID, THUMB_ID, THUMB_R_ID };
   s16 Pos[IDN];
   u16 Speed[IDN] = { 2000, 2000, 2000, 2000, 2000 };
-  u8 Acc[IDN] = { 200, 200, 200, 200, 200 };
+  u8 Acc[IDN] = { 0, 0, 0, 0, 0 };  // 0 = maximum acceleration (SWEEP 28/11: shortest reversal delay)
 
   bool positionSet = false;
   for (size_t frame = 0; frame < getTrajectorySize(graspType) - 1; frame++) {
@@ -713,7 +713,7 @@ void FingersController::setCurPosAsTarget(u8 IDN, u8 IDs[]) {
     Speed[i] = 2000;
     Acc[i] = 200;
   }
-  st.SyncWritePosEx(IDs, IDN, curPos, Speed, Acc);
+  writeGoals(IDN, IDs, curPos, Speed, Acc);
 }
 
 void FingersController::moveUntilLoadLimitHit(u8 IDN, VectorIdx IDXs[], const u8 Factor[], u16 Speed[], u8 Acc[]) {
@@ -746,16 +746,67 @@ void FingersController::move(u8 IDN, VectorIdx IDXs[], const u8 Factor[], u16 Sp
 }
 
 void FingersController::move(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[]) {
-  restoreWorkTorque(IDN, IDs);
-  st.SyncWritePosEx(IDs, IDN, Pos, Speed, Acc);
-  hold_pending = true;  // hold once the fingers stop (see holdUpdate)
-  hold_check_at = millis() + 300;
+  // Only the servos with a new goal: a repeated command (e.g. ROS streamed at a fixed rate)
+  // must not restore the working torque of a servo that is holding an object.
+  u8 ids[SERVOS_SIZE];
+  s16 pos[SERVOS_SIZE];
+  u16 spd[SERVOS_SIZE];
+  u8 acc[SERVOS_SIZE];
+  u8 n = 0;
+  for (u8 i = 0; i < IDN && n < SERVOS_SIZE; i++) {
+    if (IDs[i] < 1 || IDs[i] > SERVOS_SIZE) continue;
+    if (cmdGoal[IDs[i] - 1] == Pos[i]) continue;
+    ids[n] = IDs[i];
+    pos[n] = Pos[i];
+    spd[n] = Speed[i];
+    acc[n] = Acc[i];
+    n++;
+  }
+  if (hold_log) {
+    SerialBT->printf("HOLDLOG %lu move", millis());
+    for (u8 i = 0; i < n; i++) SerialBT->printf(" id %d goal %d", ids[i], pos[i]);
+    SerialBT->println();
+  }
+  if (n == 0) return;
+  noteMoveStart(n, ids, pos);
+  restoreWorkTorque(n, ids);
+  // Carrot: the servo gets a goal at most carrot_lead steps ahead of the finger, moved forward
+  // by holdUpdate() every 20 ms up to the final goal. On an object the servo's internal
+  // setpoint can run at most carrot_lead beyond the finger, so an opposite command is followed
+  // at once (test 28/11: with the far goal the setpoint ran on and an opening came up to 0.8 s late).
+  s16 first[SERVOS_SIZE];
+  for (u8 i = 0; i < n; i++) {
+    int k = ids[i] - 1;
+    int d = pos[i] - moveStartPos[k];
+    carrying[k] = carrot_lead > 0 && abs(d) > carrot_lead + 50;
+    first[i] = carrying[k] ? moveStartPos[k] + (d > 0 ? carrot_lead : -carrot_lead) : pos[i];
+    carrotGoal[k] = first[i];
+    carrySpeed[k] = spd[i];
+    carryAcc[k] = acc[i];
+  }
+  writeGoals(n, ids, first, spd, acc);
+  unsigned long t = millis();
+  for (u8 i = 0; i < n; i++) {
+    int k = ids[i] - 1;
+    cmdGoal[k] = pos[i];
+    resyncPending[k] = false;
+    holdPending[k] = true;  // hold once this servo stops (see holdUpdate)
+    holdCheckAt[k] = t + 100;
+    holdStable[k] = 0;
+    holdLastPos[k] = -1;
+  }
 }
 
 void FingersController::moveUntilLoadLimitHit(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[]) {
 
+  noteMoveStart(IDN, IDs, Pos);
   restoreWorkTorque(IDN, IDs);
-  st.SyncWritePosEx(IDs, IDN, Pos, Speed, Acc);
+  writeGoals(IDN, IDs, Pos, Speed, Acc);
+  for (u8 i = 0; i < IDN; i++)
+    if (IDs[i] >= 1 && IDs[i] <= SERVOS_SIZE) {
+      cmdGoal[IDs[i] - 1] = Pos[i];
+      resyncPending[IDs[i] - 1] = false;
+    }
   delay(100);
   unsigned long t1 = millis();
   const unsigned long TIMEOUT_MS = 6000;  // 6 second timeout
@@ -767,8 +818,13 @@ void FingersController::moveUntilLoadLimitHit(u8 IDN, u8 IDs[], s16 Pos[], u16 S
       break;
     }
   }
+  if (hold_log)
+    for (u8 i = 0; i < IDN; i++) SerialBT->printf("HOLDLOG %lu hold id %d (blocking move end)\n", millis(), IDs[i]);
   setCurPosAsTarget(IDN, IDs);
-  applyHoldTorque();
+  // The goal is now where the servo stopped: the next move() must always be executed.
+  for (u8 i = 0; i < IDN; i++)
+    if (IDs[i] >= 1 && IDs[i] <= SERVOS_SIZE) cmdGoal[IDs[i] - 1] = -1;
+  applyHoldTorque(IDN, IDs);
 }
 
 void FingersController::moveUntilLoadLimitHit(u8 ID, s16 pos, u16 speed, u8 acc) {
@@ -804,7 +860,10 @@ u16 FingersController::respectTorqueLimits(u8 ID, u16 torque) const {
 void FingersController::setMaxTorque(const u8 ID, const u16 maxTorque) {
 
   auto limitedMaxTorque = respectTorqueLimits(ID, maxTorque);
-  if (ID >= 1 && ID <= SERVOS_SIZE) work_torque[ID] = limitedMaxTorque;
+  if (ID >= 1 && ID <= SERVOS_SIZE) {
+    work_torque[ID] = limitedMaxTorque;
+    holdActive[ID - 1] = false;  // the limit is now the working torque
+  }
   // Torque NOT switched off and on around the write: the torque limit (register 48) is in RAM
   // and can be written with the torque on. If enabled, the servo moves its goal to the current
   // position and does not push any more (the new limit would have no effect on a held object).
@@ -820,12 +879,16 @@ void FingersController::setMaxTorque(const u8 IDN, u8 IDs[], const u16 MaxTorque
   // Convert to bytes
   for (int i = 0; i < IDN; i++) {
     auto maxTorque = respectTorqueLimits(IDs[i], MaxTorque[i]);
-    if (IDs[i] >= 1 && IDs[i] <= SERVOS_SIZE) work_torque[IDs[i]] = maxTorque;
+    if (IDs[i] >= 1 && IDs[i] <= SERVOS_SIZE) {
+      work_torque[IDs[i]] = maxTorque;
+      holdActive[IDs[i] - 1] = false;  // the limit is now the working torque
+    }
     bytes[i * 2] = maxTorque & 0xFF;             // Low byte
     bytes[i * 2 + 1] = (maxTorque >> 8) & 0xFF;  // High byte
   }
   // ONE SYNC WRITE - minimal delay!
   st.syncWrite(IDs, IDN, SMS_STS_TORQUE_LIMIT_L, bytes, 2);
+  for (int i = 0; i < IDN; i++) verifyWord(IDs[i], SMS_STS_TORQUE_LIMIT_L, (u16)(bytes[i * 2] | (bytes[i * 2 + 1] << 8)));
 }
 
 void FingersController::setRangeByCurrentPos(u8 IDN, VectorIdx IDXs[], u8 rangeIndex) {
@@ -935,35 +998,187 @@ void FingersController::writeTorqueLimits(u8 IDN, u8 IDs[], const u16 torque[]) 
     bytes[i * 2 + 1] = (torque[i] >> 8) & 0xFF;
   }
   st.syncWrite(IDs, IDN, SMS_STS_TORQUE_LIMIT_L, bytes, 2);
+  for (int i = 0; i < IDN; i++) verifyWord(IDs[i], SMS_STS_TORQUE_LIMIT_L, torque[i]);
 }
 
-// Back to the working torque before a movement (only if the hold torque was applied).
-void FingersController::restoreWorkTorque(u8 IDN, u8 IDs[]) {
-  if (!hold_active) return;
-  u8 allIDs[SERVOS_SIZE] = { INDEX_ID, MIDDLE_ID, RING_ID, THUMB_ID, THUMB_R_ID };
-  u16 torque[SERVOS_SIZE];
-  for (int i = 0; i < SERVOS_SIZE; i++) torque[i] = work_torque[allIDs[i]];
-  writeTorqueLimits(SERVOS_SIZE, allIDs, torque);
-  hold_active = false;
-}
-
-// Lower every servo to HOLD_LOAD (never above its working torque).
-void FingersController::applyHoldTorque() {
-  u8 allIDs[SERVOS_SIZE] = { INDEX_ID, MIDDLE_ID, RING_ID, THUMB_ID, THUMB_R_ID };
-  u16 torque[SERVOS_SIZE];
-  for (int i = 0; i < SERVOS_SIZE; i++) {
-    u16 w = work_torque[allIDs[i]];
-    torque[i] = (w > 0 && w < limits.HOLD_LOAD) ? w : (u16)limits.HOLD_LOAD;
+// Before a move: remembers where each servo starts, the direction and the time (hold check).
+void FingersController::noteMoveStart(u8 IDN, u8 IDs[], s16 Pos[]) {
+  s16 cur[SERVOS_SIZE];
+  readPositions(IDN, IDs, cur);
+  for (u8 i = 0; i < IDN && i < SERVOS_SIZE; i++) {
+    if (IDs[i] < 1 || IDs[i] > SERVOS_SIZE) continue;
+    int k = IDs[i] - 1;
+    int d = Pos[i] - cur[i];
+    int dir = abs(d) <= 8 ? 0 : (d > 0 ? 1 : -1);
+    pushDir[k] = dir;
+    moveStartPos[k] = cur[i];
+    moveStartMs[k] = millis();
   }
-  writeTorqueLimits(SERVOS_SIZE, allIDs, torque);
-  hold_active = true;
-  hold_pending = false;
 }
 
-// Called from the main loop: after an asynchronous movement (grasp), hold when the fingers stop.
+// A sync write has no reply, so a lost packet goes unnoticed (test 28/11: the middle finger
+// missed the opening goal and kept closing). Read the register back and, if it differs,
+// write it again to that servo alone, at most 3 times.
+void FingersController::verifyWord(u8 id, u8 addr, u16 value) {
+  for (int tries = 0; tries < 3; tries++) {
+    int v = st.readWord(id, addr);
+    if (v == (int)value) return;
+    st.writeWord(id, addr, value);
+    if (hold_log) SerialBT->printf("HOLDLOG %lu rewrite id %d reg %d read %d want %d\n", millis(), id, addr, v, value);
+  }
+}
+
+// Goals by sync write, then each one checked and written again if it was lost.
+void FingersController::writeGoals(u8 IDN, u8 IDs[], s16 Pos[], u16 Speed[], u8 Acc[]) {
+  s16 p[SERVOS_SIZE];
+  for (u8 i = 0; i < IDN && i < SERVOS_SIZE; i++) p[i] = Pos[i];  // SyncWritePosEx changes the array
+  st.SyncWritePosEx(IDs, IDN, Pos, Speed, Acc);
+  for (u8 i = 0; i < IDN && i < SERVOS_SIZE; i++) {
+    for (int tries = 0; tries < 3; tries++) {
+      int v = st.readWord(IDs[i], SMS_STS_GOAL_POSITION_L);
+      if (v == (int)p[i]) break;
+      st.WritePosEx(IDs[i], p[i], Speed[i], Acc[i]);
+      if (hold_log) SerialBT->printf("HOLDLOG %lu rewrite id %d goal read %d want %d\n", millis(), IDs[i], v, p[i]);
+    }
+  }
+}
+
+// Back to the working torque before a movement: always written for every listed servo
+// (test 28/11: a servo left at HOLD_LOAD opened very slowly), not only when it is known
+// to be holding.
+void FingersController::restoreWorkTorque(u8 IDN, u8 IDs[]) {
+  u8 ids[SERVOS_SIZE];
+  u16 torque[SERVOS_SIZE];
+  u8 n = 0;
+  for (u8 i = 0; i < IDN && n < SERVOS_SIZE; i++) {
+    if (IDs[i] < 1 || IDs[i] > SERVOS_SIZE || work_torque[IDs[i]] == 0) continue;
+    ids[n] = IDs[i];
+    torque[n] = work_torque[IDs[i]];
+    holdActive[IDs[i] - 1] = false;
+    n++;
+  }
+  if (n > 0) writeTorqueLimits(n, ids, torque);
+  if (hold_log)
+    for (u8 i = 0; i < n; i++) SerialBT->printf("HOLDLOG %lu restore id %d torque %d\n", millis(), ids[i], torque[i]);
+}
+
+// Lower the listed servos to HOLD_LOAD (never above their working torque).
+void FingersController::applyHoldTorque(u8 IDN, u8 IDs[]) {
+  u8 ids[SERVOS_SIZE];
+  u16 torque[SERVOS_SIZE];
+  u8 n = 0;
+  for (u8 i = 0; i < IDN && n < SERVOS_SIZE; i++) {
+    if (IDs[i] < 1 || IDs[i] > SERVOS_SIZE) continue;
+    u16 w = work_torque[IDs[i]];
+    ids[n] = IDs[i];
+    torque[n] = (w > 0 && w < limits.HOLD_LOAD) ? w : (u16)limits.HOLD_LOAD;
+    holdActive[IDs[i] - 1] = true;
+    holdPending[IDs[i] - 1] = false;
+    n++;
+  }
+  if (n > 0) writeTorqueLimits(n, ids, torque);
+}
+
+// Called from the main loop: every 50 ms, each servo moved by move() is checked on its own.
+// It has finished when it is within 8 steps of its goal, or its position changed by at most
+// 2 steps over 2 checks while it reports "not moving", or over 4 checks (200 ms) in any case
+// (pushing on an object). The "moving" flag alone is not enough: test 28/11, index and
+// middle got the hold torque at the start of the opening and opened very slowly.
+// Then: with stopOnLoadHit its goal becomes the reached position; it drops to HOLD_LOAD.
 void FingersController::holdUpdate() {
-  if (!hold_pending || (long)(millis() - hold_check_at) < 0) return;
-  hold_check_at = millis() + 50;  // check every 50 ms
-  u8 allIDs[SERVOS_SIZE] = { INDEX_ID, MIDDLE_ID, RING_ID, THUMB_ID, THUMB_R_ID };
-  if (stalled(SERVOS_SIZE, allIDs)) applyHoldTorque();
+  if ((long)(millis() - hold_next_check) < 0) return;
+  hold_next_check = millis() + 20;
+  // Carrot: move each carrying servo's goal forward, carrot_lead steps ahead of the finger.
+  for (int k = 0; k < SERVOS_SIZE; k++) {
+    if (!carrying[k]) continue;
+    u8 id = k + 1;
+    int p = st.ReadPos(id);
+    if (p < 0) continue;
+    int dir = cmdGoal[k] > moveStartPos[k] ? 1 : -1;
+    int next = p + dir * carrot_lead;
+    if ((cmdGoal[k] - next) * dir <= 0) {  // final goal within reach
+      next = cmdGoal[k];
+      carrying[k] = false;
+    } else if ((next - carrotGoal[k]) * dir < 20) {
+      continue;  // not advanced enough (or blocked): keep the current goal
+    }
+    carrotGoal[k] = next;
+    u8 ids[1] = { id };
+    s16 p1[1] = { (s16)next };
+    u16 v1[1] = { carrySpeed[k] };
+    u8 a1[1] = { carryAcc[k] };
+    st.SyncWritePosEx(ids, 1, p1, v1, a1);
+  }
+  // Second resync: the servo sometimes ignores a goal written while its trajectory is still
+  // running (test 28/11: the setpoint stayed at the far goal, opening ~0.75 s late). When the
+  // old trajectory has finished (moving = 0), write the goal again, 1 step apart so the
+  // servo sees a change and plans a new trajectory back to the finger.
+  for (int k = 0; k < SERVOS_SIZE; k++) {
+    if (!resyncPending[k] || holdPending[k]) continue;
+    u8 id = k + 1;
+    int moving = st.ReadMove(id);
+    if (moving != 0) {
+      if (millis() - resyncAt[k] > 5000) resyncPending[k] = false;  // give up
+      continue;
+    }
+    resyncPending[k] = false;
+    u8 ids[1] = { id };
+    s16 p1[1] = { (s16)(resyncGoal[k] + 1) };
+    u16 v1[1] = { 3000 };
+    u8 a1[1] = { 0 };
+    writeGoals(1, ids, p1, v1, a1);
+    if (hold_log) SerialBT->printf("HOLDLOG %lu resync id %d goal %d\n", millis(), id, p1[0]);
+  }
+  for (int k = 0; k < SERVOS_SIZE; k++) {
+    if (!holdPending[k] || (long)(millis() - holdCheckAt[k]) < 0) continue;
+    u8 id = k + 1;
+    int pos = st.ReadPos(id);
+    int moving = st.ReadMove(id);
+    if (pos < 0 || moving < 0) continue;  // missed reply: try again at the next check
+    if (holdLastPos[k] >= 0 && abs(pos - holdLastPos[k]) <= 2) {
+      if (holdStable[k] < 255) holdStable[k]++;
+    } else {
+      holdStable[k] = 0;
+    }
+    holdLastPos[k] = pos;
+    // "moving" is the servo's internal setpoint still travelling towards the goal, not the
+    // finger moving (test 28/11, diag/old-holdlog): on an object the finger stops but the
+    // setpoint runs on to the goal and moving becomes 0 only when it arrives (up to ~1.7 s).
+    // The further it runs, the longer a following opposite command is delayed (setpoint comes
+    // back at the commanded speed, SWEEP 28/11: ~0.8 s at 2000). So a finger is also taken as
+    // blocked on an object as soon as it is still for 3 checks (~60 ms) after moving at least
+    // 20 steps towards its goal. Still but further from the goal than at the start = being
+    // dragged the old way after a reversal: not blocked, wait. 5 s cap (thermal safety).
+    int progress = abs(cmdGoal[k] - moveStartPos[k]) - abs(cmdGoal[k] - pos);
+    bool blocked = holdStable[k] >= 3 && progress > 20;
+    // While the carrot is running, moving = 0 only means the setpoint caught up with the
+    // carrot: not a reason to hold (only "blocked" is).
+    bool done = abs(pos - cmdGoal[k]) <= 8 || (moving == 0 && !carrying[k]) || blocked || millis() - moveStartMs[k] > 5000;
+    if (!done) continue;
+    carrying[k] = false;
+    u8 ids[1] = { id };
+    // Stopped short of the goal (on an object): its internal setpoint has run on to the goal.
+    // Bring the goal back to the finger so the setpoint returns there during the hold and the
+    // next command is followed at once (test 28/11: otherwise the finger was dragged the old
+    // way for up to 0.8 s). STOPONHIT ON: goal = reached position. OFF: 100 steps beyond it,
+    // so the finger keeps pushing (with HOLD_LOAD) and closes at most 100 steps (~9 deg) more
+    // if the object is removed.
+    int toGoal = cmdGoal[k] - pos;
+    if (abs(toGoal) > 8) {
+      int g = pos;
+      if (!stop_on_load_hit) g = abs(toGoal) > 100 ? pos + (toGoal > 0 ? 100 : -100) : cmdGoal[k];
+      s16 p1[1] = { (s16)g };
+      u16 v1[1] = { 3000 };
+      u8 a1[1] = { 0 };
+      writeGoals(1, ids, p1, v1, a1);
+      if (moving != 0) {  // written while the trajectory runs: confirm when it has finished
+        resyncPending[k] = true;
+        resyncGoal[k] = g;
+        resyncAt[k] = millis();
+      }
+    }
+    if (hold_log)
+      SerialBT->printf("HOLDLOG %lu hold id %d pos %d goal %d moving %d stable %d\n", millis(), id, pos, cmdGoal[k], moving, holdStable[k]);
+    applyHoldTorque(1, ids);
+  }
 }

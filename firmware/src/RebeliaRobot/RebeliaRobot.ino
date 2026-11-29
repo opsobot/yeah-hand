@@ -18,11 +18,11 @@ The License Notices
 Build environment used for the CE-assessed firmware:
   Arduino IDE, board package "esp32" by Espressif Systems 3.3.12 (do not update without re-testing).
 
-Command channels: Bluetooth Classic SPP and USB serial (115200), one command per line.
+Command channels: Bluetooth Classic SPP and USB serial (921600), one command per line.
   Each channel has its own session: until "AUTH <password>" succeeds no other command is accepted.
   After power-on the hand does not move until it receives CALIBRATE (no automatic restart).
   Normal commands:   CALIBRATE | TELEMETRY ON|OFF | POWER | BAR | MONKEY | PINCH1 | PINCH2 | <0..100> | ROS a b c d e
-                     FI|FM|FR|FT|RT <0..100> | INFO <1..5> | POS | CONTROL
+                     FI|FM|FR|FT|RT <0..100> | INFO <1..5> | POS | STOPONHIT [ON|OFF] | CONTROL
                      LOGOUT | SETPASS <old> <new> | PAIRING | UNPAIR ALL | SERVICE ON | HELP
   Service commands (only after SERVICE ON):
                      INSTALL | TEST | CALIBRATE | SETCENTER <1..5> | SETPINCH <-40..40>
@@ -70,7 +70,7 @@ void servoIdDiscovery() {
 
 /// Start-up: loads provisioning; if not provisioned only USB FACTORY commands work (no Bluetooth, no motion). Otherwise starts secured Bluetooth, sets hand side (L/R) and power preset. The hand does not move until CALIBRATE.
 void setup() {
-  Serial.begin(115200);
+  Serial.begin(921600);
   Serial.setTimeout(50);
 
   HandSecurity::loadProvisioning();
@@ -103,6 +103,8 @@ void setup() {
     fc.setPowerPreset("5A");
   }
   Serial.printf("Power preset: %s\n", fc.powerPresetName());
+  fc.setStopOnLoadHit(loadStopOnLoadHit());
+  markLogsStoppedByReset();
 
   // No movement at power-on (Machinery Directive Annex I 1.2.3 / 1.2.6): the hand
   // stays still until it receives CALIBRATE from an authenticated client.
@@ -122,7 +124,7 @@ bool g_calibrated = false;  ///< false after every power-on: no motion until CAL
 bool g_telemetryBt = true;
 bool g_telemetryUsb = true;
 
-/// Main state: Control (grasps move), TendonInstall (INSTALL, runs once), Testing (TEST, does nothing), DoNothing. Only CONTROL and SERVICE OFF return to Control.
+/// Main state: Control (grasps move), TendonInstall (INSTALL, runs once), Testing (TEST, does nothing), DoNothing. CONTROL, SERVICE OFF and CALIBRATE return to Control.
 enum class FSM {
   Control,
   TendonInstall,
@@ -131,11 +133,12 @@ enum class FSM {
 };
 FSM gFsmState = FSM::Control;
 
-/// CALIBRATE: runs FingersController::calibrateHand(), marks the hand calibrated and (in FSM::Control) moves to the selected grasp's start pose. It does not change the state: after INSTALL or TEST send CONTROL.
+/// CALIBRATE: runs FingersController::calibrateHand(), marks the hand calibrated, returns to FSM::Control and moves to the selected grasp's start pose.
 void doCalibrate() {
   reply("OK CALIBRATE: calibrating, keep clear of the fingers");
   fc.calibrateHand();
   g_calibrated = true;
+  gFsmState = FSM::Control;  // back to control after INSTALL / TEST (decided 29/11)
   g_preparation = true;  // then move to the selected grasp's start position
   reply("OK CALIBRATED");
 }
@@ -417,6 +420,144 @@ int g_kSettleMs = 1000;  // wait after the servo is still, before reading the po
 // Still = the position of every selected servo changes by less than 2 steps over 500 ms
 // (a slow finger at low torque can report "not moving" before it has started), at most
 // 10 s; then wait the settle time. Runs the safety check every second.
+// ---------- Wave (service command WAVE [s] [period ms] [max %], smoothness test of 10 Hz streaming) ----------
+// For <seconds> (default 5) sends new targets to all fingers every 100 ms, exactly as a ROS
+// client at 10 Hz (fc.move: asynchronous, carrot, holding phase). Rolling wave like the
+// video of 29/11: every finger curls from open to <max> % (default 85) and back with a smooth
+// (raised cosine) profile, period <period> ms (default 1000); the wave runs from ring+little
+// to middle, index and thumb, a quarter period apart. Thumb rotation still at 50 %.
+// The hand opens at the end.
+void runWave(int seconds, int periodMs, int maxPct) {
+  if (refuseIfNotCalibrated()) return;
+  if (refuseIfHot(true)) return;
+  FingersController::VectorIdx IDXs[5] = { FingersController::VectorIdx::Index, FingersController::VectorIdx::Middle,
+                                            FingersController::VectorIdx::Ring, FingersController::VectorIdx::Thumb,
+                                            FingersController::VectorIdx::ThumbRot };
+  // wave order: ring+little first, then middle, index, thumb
+  const float phase[4] = { 0.50f, 0.25f, 0.0f, 0.75f };  // index, middle, ring, thumb
+  const float T = periodMs / 1000.0f;
+  u16 Speed[5] = { 3000, 3000, 3000, 3000, 3000 };
+  u8 Acc[5] = { 0, 0, 0, 0, 0 };
+  g_out->printf("OK WAVE %d s at 10 Hz, period %d ms, max %d %%\n", seconds, periodMs, maxPct);
+  unsigned long t0 = millis(), nextCmd = t0, nextSafety = t0 + 1000;
+  int sent = 0;
+  bool fault = false;
+  while (millis() - t0 < (unsigned long)seconds * 1000UL) {
+    unsigned long now = millis();
+    if ((long)(now - nextCmd) >= 0) {
+      nextCmd += 100;
+      float t = (now - t0) / 1000.0f;
+      u8 f[5];
+      for (int i = 0; i < 4; i++) {
+        float c = 0.5f * (1.0f - cosf(2.0f * PI * (t / T - phase[i])));  // 0 open .. 1 curled
+        f[i] = (u8)(maxPct * c);
+      }
+      f[4] = 50;
+      fc.move(5, IDXs, f, Speed, Acc);
+      sent++;
+    }
+    fc.holdUpdate();
+    if ((long)(now - nextSafety) >= 0) {
+      nextSafety += 1000;
+      fc.safetyFeature();
+      if (fc.anySafetyTripped()) {
+        fault = true;
+        break;
+      }
+    }
+    delay(2);
+  }
+  u8 open[5] = { 0, 0, 0, 0, 50 };
+  fc.move(5, IDXs, open, Speed, Acc);
+  g_closurePercent = g_newClosurePercent = 0;
+  g_out->printf(fault ? "WAVE STOPPED: safety fault after %d commands\n" : "WAVE END: %d commands\n", sent);
+}
+
+// ---------- Reversal latency sweep (service command SWEEP, diagnosis) ----------
+// With an object in the hand, for every speed/acceleration pair: close the 4 flexion servos
+// on the object at full torque (no hold), wait 2 s (the servo's internal setpoint reaches the
+// far goal), then command the opening and sample the positions every 10 ms for 2 s.
+// Per servo: delay = ms until it has opened 20 steps beyond its start, dip = steps it first
+// moved the closing way, open = ms until within 30 steps of the open goal (-1 = not reached).
+void runSweep() {
+  if (!g_calibrated) {
+    reply("ERR NOT CALIBRATED: send CALIBRATE first");
+    return;
+  }
+  static const u16 SPEEDS[] = { 0, 1000, 2000, 3000, 4000 };
+  static const u8 ACCS[] = { 0, 50, 100, 200, 254 };
+  u8 ids[4] = { 1, 2, 3, 4 };
+  s16 closed[4], open[4];
+  for (int k = 0; k < 4; k++) {
+    closed[k] = fc.getPosFromFactor(k, 100);
+    open[k] = fc.getPosFromFactor(k, 0);
+  }
+  const SafetyLimits &lim = fc.safetyLimits();
+  int savedHold = lim.HOLD_LOAD;
+  fc.setHoldLoad(1000);  // no holding phase during the sweep
+  fc.setMaxTorque(4, ids, (u16[]){ (u16)lim.MAX_LOAD, (u16)lim.MAX_LOAD, (u16)lim.MAX_LOAD, (u16)lim.TF_MAX_LOAD });
+  g_out->println("SWEEP spd acc | id1 delay/dip/open | id2 | id3 | id4   (ms, steps, ms)");
+  Preferences sw;  // results also kept in flash: SWEEP SHOW
+  sw.begin("yhsweep", false);
+  sw.clear();
+  int row = 0;
+  bool aborted = false;
+  for (unsigned si = 0; si < sizeof(SPEEDS) / sizeof(SPEEDS[0]) && !aborted; si++) {
+    for (unsigned ai = 0; ai < sizeof(ACCS) / sizeof(ACCS[0]) && !aborted; ai++) {
+      u16 spd[4] = { SPEEDS[si], SPEEDS[si], SPEEDS[si], SPEEDS[si] };
+      u8 acc[4] = { ACCS[ai], ACCS[ai], ACCS[ai], ACCS[ai] };
+      // open fully, at a known moderate speed
+      u16 s0[4] = { 2000, 2000, 2000, 2000 };
+      u8 a0[4] = { 200, 200, 200, 200 };
+      fc.rawGoals(4, ids, open, s0, a0);
+      delay(2500);
+      // close on the object with the parameters under test, wait for the setpoint to arrive
+      fc.rawGoals(4, ids, closed, spd, acc);
+      delay(2000);
+      fc.safetyFeature();
+      if (fc.anySafetyTripped()) {
+        aborted = true;
+        break;
+      }
+      s16 start[4];
+      fc.readPositions(4, ids, start);
+      // reversal: open
+      fc.rawGoals(4, ids, open, spd, acc);
+      unsigned long t0 = millis();
+      int delayMs[4] = { -1, -1, -1, -1 }, openMs[4] = { -1, -1, -1, -1 }, dip[4] = { 0, 0, 0, 0 };
+      while (millis() - t0 < 2000) {
+        s16 p[4];
+        fc.readPositions(4, ids, p);
+        int t = millis() - t0;
+        for (int k = 0; k < 4; k++) {
+          int dirOpen = open[k] > start[k] ? 1 : -1;
+          int moved = (p[k] - start[k]) * dirOpen;  // > 0 towards open
+          if (-moved > dip[k]) dip[k] = -moved;
+          if (delayMs[k] < 0 && moved > 20) delayMs[k] = t;
+          if (openMs[k] < 0 && abs(p[k] - open[k]) <= 30) openMs[k] = t;
+        }
+        delay(10);
+      }
+      char line[112];
+      snprintf(line, sizeof(line), "SWEEP %4u %3u | %4d/%3d/%4d | %4d/%3d/%4d | %4d/%3d/%4d | %4d/%3d/%4d", SPEEDS[si],
+               ACCS[ai], delayMs[0], dip[0], openMs[0], delayMs[1], dip[1], openMs[1], delayMs[2], dip[2], openMs[2],
+               delayMs[3], dip[3], openMs[3]);
+      g_out->println(line);
+      char key[8];
+      snprintf(key, sizeof(key), "r%d", row++);
+      sw.putString(key, line);
+      sw.putInt("n", row);
+    }
+  }
+  if (aborted) g_out->println("SWEEP STOPPED: safety fault (see SAFETY message)");
+  sw.end();
+  fc.setHoldLoad(savedHold);
+  fc.forgetGoals();
+  fc.requestHold();
+  g_closurePercent = g_newClosurePercent = 0;  // the hand ends open
+  g_out->println("SWEEP END");
+}
+
 /// KTEST: waits until the servos are still (< 2 steps in 500 ms, max 10 s) plus the settle time; false on a safety fault.
 bool kWaitStill(u8 ids[], int n) {
   unsigned long t0 = millis(), lastSafety = millis();
@@ -457,7 +598,9 @@ void runKTest(int sel, int start, int step, int steps) {
   int limits[MAXSTEPS + 1][1];
   int pos[MAXSTEPS + 1][1];
   int savedHold = lim.HOLD_LOAD;
+  bool savedStop = fc.stopOnLoadHit();
   fc.setHoldLoad(1000);  // no holding phase during the test
+  fc.setStopOnLoadHit(false);  // the finger must keep pushing at every step
 
   g_out->printf("KTEST grasp %s, servo %s, start %d, step %d, %d steps, settle %d ms, preset %s\n",
                 FingersController::getGraspStringByType(g_grasp_type).c_str(), KSERVO_NAME[sel], start, step, steps,
@@ -531,6 +674,7 @@ void runKTest(int sel, int start, int step, int steps) {
   }
   // Back to normal: preset working torque, then the holding phase
   fc.setHoldLoad(savedHold);
+  fc.setStopOnLoadHit(savedStop);
   for (int k = 0; k < n; k++) {
     u8 id = ids[k];
     fc.setMaxTorque(id, id == FingersController::THUMB_ID ? lim.TF_MAX_LOAD : lim.MAX_LOAD);
@@ -597,6 +741,35 @@ String loadPowerPreset() {
   return name;
 }
 
+/// At start-up: a TLOG or CYCLE record left "running" was interrupted by a reset or a
+/// power-off (e.g. the USB cable plugged back in): mark it so, the data are kept.
+void markLogsStoppedByReset() {
+  const char *ns[2] = { "yhtlog", "yhcycle" };
+  for (int i = 0; i < 2; i++) {
+    Preferences p;
+    p.begin(ns[i], false);
+    if (p.getString("end", "") == "running") p.putString("end", "stopped by reset or power-off");
+    p.end();
+  }
+}
+
+/// STOPONHIT setting stored in NVS "yhcfg" (default OFF).
+bool loadStopOnLoadHit() {
+  Preferences cfg;
+  cfg.begin("yhcfg", true);
+  bool on = cfg.getBool("stopld", false);
+  cfg.end();
+  return on;
+}
+
+/// Stores the STOPONHIT setting in NVS (kept after a restart).
+void saveStopOnLoadHit(bool on) {
+  Preferences cfg;
+  cfg.begin("yhcfg", false);
+  cfg.putBool("stopld", on);
+  cfg.end();
+}
+
 /// Stores the power preset name in NVS (applied at the next start-up).
 void savePowerPreset(const String &name) {
   Preferences cfg;
@@ -624,7 +797,8 @@ bool processServiceCommand(const String &cmd) {
     reply("OK SERVICE OFF");
   } else if (cmd == "INSTALL") {
     gFsmState = FSM::TendonInstall;
-    reply("OK INSTALL");
+    g_calibrated = false;  // tendons being (re)installed: the calibration is no longer valid
+    reply("OK INSTALL: after installing the tendons send CALIBRATE");
   } else if (cmd == "TEST") {
     gFsmState = FSM::Testing;
     reply("OK TEST");
@@ -713,6 +887,48 @@ bool processServiceCommand(const String &cmd) {
     if (sv) g_out->printf("CYCLE servo %d only\n", sv);
     g_out->printf("OK CYCLE %d s closed + %d s open, %d cycles; any command except INFO/TELEMETRY/SERVICE ON/CYCLE LOG stops it; record kept in flash, read it with CYCLE LOG\n", a, a, b);
     printCycleTemps("CYCLE");
+  } else if (parseOneArg(cmd, "REGS ", 1, 5, a)) {
+    // Diagnosis: every register 0..70 of one servo (EEPROM 0..39, RAM 40..70), one byte each.
+    // Useful: 34 protective torque, 35 protection time, 36 overload torque, 40 torque enable,
+    // 42-43 goal position, 48-49 torque limit, 65 status (fault bits), 66 moving.
+    for (int r = 0; r <= 70; r += 10) {
+      g_out->printf("REGS %d", a);
+      for (int k = r; k < r + 10 && k <= 70; k++) g_out->printf(" %d:%d", k, fc.readRegByte(a, k));
+      g_out->println();
+    }
+  } else if (parseOneArg(cmd, "LEAD ", 0, 2000, a)) {
+    fc.setCarrotLead(a);
+    g_out->printf("OK LEAD %d (until restart)\n", a);
+  } else if (cmd == "WAVE" || cmd.startsWith("WAVE ")) {
+    int sec = 5, per = 1000, mx = 85, consumed = 0;
+    int n = cmd == "WAVE" ? 0 : sscanf(cmd.c_str(), "WAVE %d %d %d%n", &sec, &per, &mx, &consumed);
+    if (n > 0 && n < 3) {  // fewer arguments: parse again to check the whole line
+      consumed = 0;
+      if (n == 1) sscanf(cmd.c_str(), "WAVE %d%n", &sec, &consumed);
+      else sscanf(cmd.c_str(), "WAVE %d %d%n", &sec, &per, &consumed);
+    }
+    if ((n > 0 && (size_t)consumed != cmd.length()) || (cmd != "WAVE" && n <= 0) || sec < 1 || sec > 60 || per < 300 ||
+        per > 3000 || mx < 10 || mx > 100) {
+      reply("ERR WAVE [seconds 1..60] [period ms 300..3000] [max % 10..100]");
+    } else {
+      runWave(sec, per, mx);
+    }
+  } else if (cmd == "SWEEP") {
+    runSweep();
+  } else if (cmd == "SWEEP SHOW") {
+    Preferences sw;
+    sw.begin("yhsweep", true);
+    int n = sw.getInt("n", 0);
+    g_out->println("SWEEP spd acc | id1 delay/dip/open | id2 | id3 | id4   (ms, steps, ms)");
+    for (int i = 0; i < n; i++) {
+      char key[8];
+      snprintf(key, sizeof(key), "r%d", i);
+      g_out->println(sw.getString(key, "-"));
+    }
+    sw.end();
+  } else if (cmd == "HOLDLOG ON" || cmd == "HOLDLOG OFF") {
+    fc.setHoldLog(cmd == "HOLDLOG ON");
+    reply(cmd == "HOLDLOG ON" ? "OK HOLDLOG ON" : "OK HOLDLOG OFF");
   } else if (parseOneArg(cmd, "HOLD ", 0, 1000, a)) {
     // Test only: holding torque until restart (not saved). Never above the preset MAX_LOAD.
     const SafetyLimits &l = fc.safetyLimits();
@@ -810,7 +1026,7 @@ void processStringCmd(const String &cmd, HandSecurity::Session &session) {
     FingersController::VectorIdx IDXs[IDN] = { FingersController::VectorIdx::Index, FingersController::VectorIdx::Middle, FingersController::VectorIdx::Ring, FingersController::VectorIdx::Thumb, FingersController::VectorIdx::ThumbRot };
     u8 Factor[IDN] = { (u8)v[0], (u8)v[1], (u8)v[2], (u8)v[3], (u8)v[4] };
     u16 Speed[IDN] = { 3000, 3000, 3000, 3000, 3000 };
-    u8 Acc[IDN] = { 250, 250, 250, 250, 250 };
+    u8 Acc[IDN] = { 0, 0, 0, 0, 0 };  // 0 = maximum acceleration (SWEEP 28/11: shortest reversal delay)
     fc.move(IDN, IDXs, Factor, Speed, Acc);  // async: holdUpdate() lowers the torque when the fingers stop
     return;
   }
@@ -851,13 +1067,26 @@ void processStringCmd(const String &cmd, HandSecurity::Session &session) {
     g_out->printf("Positions: %d %d %d %d\n", pos[0], pos[1], pos[2], pos[3]);
     return;
   }
+  // Holding phase behaviour of grasps and ROS (stored, kept after a restart)
+  if (cmd == "STOPONHIT ON" || cmd == "STOPONHIT OFF") {
+    bool on = cmd == "STOPONHIT ON";
+    fc.setStopOnLoadHit(on);
+    saveStopOnLoadHit(on);
+    reply(on ? "OK STOPONHIT ON: on contact the fingers stay where they stopped" : "OK STOPONHIT OFF: on contact the fingers keep pushing with the hold torque");
+    return;
+  }
+  if (cmd == "STOPONHIT") {
+    reply(fc.stopOnLoadHit() ? "STOPONHIT ON" : "STOPONHIT OFF");
+    return;
+  }
   if (cmd == "CONTROL") {
+    if (refuseIfNotCalibrated()) return;  // e.g. after INSTALL: calibrate first
     gFsmState = FSM::Control;
     reply("OK CONTROL");
     return;
   }
   if (cmd == "HELP") {
-    reply("Commands: CALIBRATE, TELEMETRY ON|OFF, POWER|BAR|MONKEY|PINCH1|PINCH2, 0..100, ROS a b c d e, FI|FM|FR|FT|RT n, INFO id, POS, CONTROL,");
+    reply("Commands: CALIBRATE, TELEMETRY ON|OFF, POWER|BAR|MONKEY|PINCH1|PINCH2, 0..100, ROS a b c d e, FI|FM|FR|FT|RT n, INFO id, POS, STOPONHIT [ON|OFF], CONTROL,");
     reply("LOGOUT, SETPASS old new, PAIRING, UNPAIR ALL, SERVICE ON");
     return;
   }
