@@ -174,8 +174,7 @@ Directions and positions differ for left and right hands (`LS_` / `RS_` arrays).
 
 - `FACTORY PROVISION <serial> <L|R> <password>`: USB only, once (until the flash is erased);
   the password can never be read back.
-- `FACTORY STATUS`: serial, model, Bluetooth name, eFuse MAC, `fw=` (FW_VERSION), `build=`
-  (compile date of the .ino), `elf=` (first hex digits of the ELF SHA-256, identifies the
+- `FACTORY STATUS`: serial, model, Bluetooth name, eFuse MAC, `fw=` (FW_VERSION), `elf=` (first hex digits of the ELF SHA-256, identifies the
   exact build).
 - `AUTH <password>` per channel, compared in constant time; after 5 failures increasing
   lockout (30 s, doubled, max 15 min).
@@ -220,8 +219,6 @@ Normal commands: `CALIBRATE`, `TELEMETRY ON|OFF`, `POWER|BAR|MONKEY|PINCH1|PINCH
   fingers_controller.h but not implemented or used.
 - `TEST` / FSM::Testing does nothing (its test function is commented out).
 - `POS` prints the 4 flexion servos only.
-- `build=` in FACTORY STATUS is the compile date of the .ino: the Arduino IDE recompiles only
-  changed files, so it can be older than the build. Use `elf=` to identify a build.
 - safetyFeature() writes "torque on" to every healthy servo every second.
 - `MONKEY_FRAMES` was 7 while the matrix has 4 rows (fixed: no effect in practice, the
   search always stopped before row 4).
