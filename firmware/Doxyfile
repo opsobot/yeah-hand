@@ -3,7 +3,7 @@
 # Output: docs/doxygen/html/index.html (not committed)
 PROJECT_NAME           = "Yeah Hand firmware"
 OUTPUT_DIRECTORY       = docs/doxygen
-INPUT                  = docs/mainpage.md src/RebeliaRobot
+INPUT                  = docs/mainpage.md src/YeahHand
 FILE_PATTERNS          = *.h *.cpp *.ino *.md
 EXTENSION_MAPPING      = ino=C++
 USE_MDFILE_AS_MAINPAGE = docs/mainpage.md
