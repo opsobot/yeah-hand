@@ -1,10 +1,10 @@
-Rebelia Hand Firmware
+Yeah Hand Firmware
 =====================
 
 Overview
 ========
 
-This folder contains the firmware for the Rebelia Hand, responsible for controlling the servomotors and processing commands for hand movements. The firmware is designed to work seamlessly with the open-source hardware of the robotic hand.
+This folder contains the firmware for the Yeah Hand, responsible for controlling the servomotors and processing commands for hand movements. The firmware is designed to work seamlessly with the open-source hardware of the robotic hand.
 
 The firmware is licensed under the GNU General Public License, version 3 or (at your option) any later version (SPDX: GPL-3.0-or-later), ensuring that any modifications or derivatives remain open-source and freely available to the community.
 
@@ -43,7 +43,7 @@ Each source file contains a copyright notice similar to the following:
 
 ```
 /*
-  Rebelia-Hand-Firmware is the control software for the Rebelia Hand
+  Yeah-Hand-Firmware is the control software for the Yeah Hand
 
   Website: https://www.robotgarage.org
   Author: Vittorio Lumare
@@ -54,21 +54,21 @@ Each source file contains a copyright notice similar to the following:
   Copyright (c) 2025 Vittorio Lumare
 
   
-  This file is part of Rebelia-Hand-Firmware.
+  This file is part of Yeah-Hand-Firmware.
 
-  Rebelia-Hand-Firmware is free software: you can redistribute it and/or 
+  Yeah-Hand-Firmware is free software: you can redistribute it and/or 
   modify it under the terms of the GNU General Public License as published 
   by the Free Software Foundation, either version 3 of the License, or 
   (at your option) any later version.
 
-  Rebelia-Hand-Firmware is distributed in the hope that it will be useful, 
+  Yeah-Hand-Firmware is distributed in the hope that it will be useful, 
   but WITHOUT ANY WARRANTY; without even the implied warranty of 
   MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. 
   
   See the GNU General Public License for more details.
 
   You should have received a copy of the GNU General Public License along 
-  with Rebelia-Hand-Firmware. If not, see <https://www.gnu.org/licenses/>. 
+  with Yeah-Hand-Firmware. If not, see <https://www.gnu.org/licenses/>. 
 */
 ```
 
@@ -80,7 +80,7 @@ Please refer to the following external dependencies:
 
 * SCServo by FT&WS: (GNU GPLv3) — [https://github.com/workloads/scservo]
 * BluetoothSerial by Henry Abrahamsen: [Released into the public domain] — [https://github.com/hen1227/bluetooth-serial]
-* ESP32FFT modified version by Vittorio Lumare: (MIT License, GPL-compatible) — [https://github.com/vittorio-lumare/ESP32FFT]
+* [Only Prosthetic Version] ESP32FFT modified version by Vittorio Lumare: (MIT License, GPL-compatible) — [https://github.com/vittorio-lumare/ESP32FFT]
 	* Note:  The original version is by Robin Scheibler [https://github.com/fakufaku/esp32-fft]
 
 
@@ -112,10 +112,10 @@ Libraries with automatic installation
 
 Alternatively, you can manually install these libraries by downloading them and placing them in your `Documents/Arduino/libraries` folder.
 
-Prepare the 'Rebelia Human' sketch
+Prepare the 'YeahHandHuman' sketch
 ==================================
 1. Open the Arduino IDE 2
-2. Open 'RebeliaHuman' sketch
+2. Open 'YeahHandHuman' sketch
 
 How to Compile and Upload
 =========================

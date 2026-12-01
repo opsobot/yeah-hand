@@ -11,7 +11,7 @@ Build these pages: `cd firmware && doxygen Doxyfile`, then open `docs/doxygen/ht
 
 | File | Content |
 |---|---|
-| `RebeliaRobot.ino` | `setup()`, `loop()`, command parsing and dispatch, service and test commands (CYCLE, TLOG, KTEST), telemetry |
+| `YeahHandRobot.ino` | `setup()`, `loop()`, command parsing and dispatch, service and test commands (CYCLE, TLOG, KTEST), telemetry |
 | `fingers_controller.h/.cpp` | class FingersController: servo bus, calibration, grasp matrices, movements, torque limits, power presets, holding phase, safety check |
 | `security.h/.cpp` | namespace HandSecurity: provisioning, password sessions (AUTH), lockout, Bluetooth pairing window and encryption, FACTORY commands |
 | `version.h` | `FW_VERSION` (printed by FACTORY STATUS) |
