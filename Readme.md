@@ -86,7 +86,7 @@ Repository Structure
   ├── BOM.md (Bill of Materials — list of components and suppliers)
 /firmware
   ├── LICENSE.txt (GNU GPLv3; firmware is GPL-3.0-or-later)
-  ├── src/ (RebeliaRobot, RebeliaHuman, Servo Registration)
+  ├── src/ (YeahHandRobot, YeahHandHuman, Servo Registration)
   ├── README.md (how to compile and upload the firmware)
 /docs
   ├── Assembly instructions (IT original and EN translation, PDF)
